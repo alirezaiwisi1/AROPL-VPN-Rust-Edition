@@ -31,42 +31,36 @@ jobs:
     runs-on: ubuntu-latest
     needs: core
     env:
-      # Set for every step: the Slint Android backend's build script reads
-      # ANDROID_HOME itself, and cargo-ndk reads ANDROID_NDK_HOME.
-      ANDROID_HOME: ${{ github.workspace }}/android-sdk
-      ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
-      ANDROID_NDK_HOME: ${{ github.workspace }}/android-sdk/ndk/27.0.12077973
-      NDK_HOME: ${{ github.workspace }}/android-sdk/ndk/27.0.12077973
+      # The ubuntu-latest image ships an Android SDK and NDK; using it saves
+      # the download and keeps the paths stable. ANDROID_JAR is set
+      # explicitly because the Slint Android backend's build script reads it
+      # directly, before cargo-ndk's environment reaches it.
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
+      NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
       ANDROID_PLATFORM: android-34
+      ANDROID_JAR: /usr/local/lib/android/sdk/platforms/android-34/android.jar
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,x86_64-unknown-linux-gnu
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install the Android SDK and NDK
+      - name: Check the preinstalled Android SDK
         run: |
           set -euo pipefail
-          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
-          curl -fsSL -o cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          unzip -q cmdline.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
-          mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973"
-          # The Slint Android backend compiles a Java helper against the
-          # platform jar, so it must exist before cargo runs.
-          test -f "$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
-          ls "$ANDROID_SDK_ROOT/platforms" 
+          ls "$ANDROID_HOME/platforms"
+          test -f "$ANDROID_JAR"
+          ls "$ANDROID_HOME/ndk"
+          test -d "$ANDROID_NDK_HOME"
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build the Rust libraries for every ABI
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms"
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
             case "$abi" in
