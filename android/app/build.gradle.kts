@@ -20,7 +20,7 @@ android {
         ndk {
             // The Rust libraries are built per ABI by cargo-ndk and copied
             // into jniLibs before Gradle runs.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 

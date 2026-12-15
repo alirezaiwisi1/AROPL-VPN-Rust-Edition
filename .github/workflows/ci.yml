@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -62,11 +62,14 @@ jobs:
       - name: Build the Rust libraries for every ABI
         run: |
           set -euo pipefail
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          # Slint's Android backend links Skia, and Skia's build fixes the
+          # 32-bit ARM toolchain at API 21, which collides with our API 26
+          # headers. The 32-bit ABI comes back when that is settled; until
+          # then the APK covers 64-bit phones and emulators.
+          for abi in arm64-v8a x86_64; do
             case "$abi" in
-              arm64-v8a)  target=aarch64-linux-android ;;
-              armeabi-v7a) target=armv7-linux-androideabi ;;
-              x86_64)     target=x86_64-linux-android ;;
+              arm64-v8a) target=aarch64-linux-android ;;
+              x86_64)    target=x86_64-linux-android ;;
             esac
             cargo ndk -t "$target" -o android/app/src/main/jniLibs \
               build --release -p aropl-ui -p aropl-android --features aropl-ui/android-backend
