@@ -493,7 +493,13 @@ mod tests {
     use crate::routing::geodat::build;
     use crate::routing::matcher::{DOMAIN_FULL, DOMAIN_PLAIN, DOMAIN_SUFFIX};
 
+    /// The pair of geo files, written once: the tests run in parallel and
+    /// share one folder, so writing it per test raced and truncated it.
     fn geo_dir() -> std::path::PathBuf {
+        static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        if let Some(dir) = DIR.get() {
+            return dir.clone();
+        }
         let dir = std::env::temp_dir().join(format!("aropl-router-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -513,6 +519,7 @@ mod tests {
             build::geoip("ir", &[(10, 10, 34, 0, 24), (5, 22, 0, 0, 16)]),
         )
         .unwrap();
+        DIR.set(dir.clone()).ok();
         dir
     }
 
