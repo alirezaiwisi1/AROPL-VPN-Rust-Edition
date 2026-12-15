@@ -67,12 +67,12 @@ Rust edition, and how far it has been verified. Three states only:
 
 | Feature | State |
 | --- | --- |
-| Firefox Account sign-in (OAuth, `fxa`) | **Missing** |
-| Guardian device registration, proxy pass, quota | **Missing** |
-| uTLS Firefox ClientHello fingerprint | **Missing** |
-| HTTP/2 tunnel (CONNECT over TLS) | **Missing** |
+| Firefox Account sign-in (OAuth, `fxa`) | Written (`transport::fxa`), 9 tests; **not wired to the UI**, and Fastly's HTTP 406 challenge is refused rather than solved |
+| Guardian device registration, proxy pass, quota | Written (`transport::guardian`), 7 tests; **not called live** (no account on this machine) |
+| uTLS Firefox ClientHello fingerprint | **Missing** — `shaped-rustls` is vendored-ready, no profile written |
+| HTTP/2 tunnel (CONNECT over TLS) | Written (`transport::h2tunnel`), 5 tests against a local h2 proxy; **never run against Mozilla's proxy** |
 | HTTP/3 / QUIC tunnel | **Missing** |
-| HTTP/1.1 tunnel | **Missing** |
+| HTTP/1.1 tunnel | **Missing** (`http.rs` is the control plane only) |
 | WARP (MASQUE) engine and its registration | **Missing** |
 | Upstream SOCKS5/HTTP proxy | **Missing** (settings + validation ported) |
 | API relay and shared relay pool | **Missing** (settings + validation ported) |
@@ -93,14 +93,16 @@ Skia build, which is neither small nor quick to compile — it contradicts part
 of the size argument in the README. A software-rendered Android backend would
 fix both; until Slint offers one, the APK carries Skia.
 
-## Why the transport is missing, precisely
+## What the transport crate does and does not do yet
 
-The transport needs TLS (the tunnels and DoH), QUIC (HTTP/3), and a uTLS
-fingerprint. Every Rust TLS stack that does uTLS-style handshakes needs a C
-compiler and a native crypto library, and the machine this was written on has
-neither (no `cc`, no NDK, no JDK — see [BUILD.md](BUILD.md)). Adding
-`rustls` and calling it done would have produced code that cannot compile
-here, cannot be tested, and would have been a claim rather than a fact. The
-transport is the next piece, and it belongs in its own crate
-(`crates/aropl-transport`) with the traits `resolver::TlsTransport` and
-`aropl_ui::Tunnel` already waiting for it.
+`crates/aropl-transport` now holds the control plane: TLS over `rustls` +
+`ring` + `webpki-roots`, a hand-written HTTP/1.1 client, HAWK, FxA sign-in
+and refresh, Guardian's pass and quota, and an HTTP/2 CONNECT tunnel on
+`h2` with PING keepalive. Its tests use a local proxy; nothing here has
+signed in to a real account, so every claim about Mozilla's servers is
+still a claim about Mozilla's documented protocol, not an observed one.
+
+The parts that remain are the ones the original spends its hardest code on:
+the Firefox ClientHello profile, the HTTP/1.1 and HTTP/3 tunnels, and WARP.
+The traits they plug into — `resolver::TlsTransport` and `aropl_ui::Tunnel`
+— are already there, so each is a module rather than a redesign.
