@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aropl-core", "crates/aropl-ui", "crates/aropl-android"]
+members = ["crates/aropl-core", "crates/aropl-transport", "crates/aropl-ui", "crates/aropl-android"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ repository = "https://github.com/alirezaiwisi1/AROPL-VPN-Rust-Edition"
 
 [workspace.dependencies]
 aropl-core = { path = "crates/aropl-core" }
+aropl-transport = { path = "crates/aropl-transport" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"

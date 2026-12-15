@@ -1,4 +1,7 @@
 //! The account and server-list API endpoint (Mozilla's Guardian).
+//!
+//! `url` is the only part the core needs; the client lives in
+//! `aropl-transport`, which owns the TLS stack.
 
 /// The default Guardian endpoint.
 pub const DEFAULT_ENDPOINT: &str = "https://vpn.mozilla.org";
