@@ -33,10 +33,6 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-fn is_zero_i64(v: &i64) -> bool {
-    *v == 0
-}
-
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }

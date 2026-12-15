@@ -259,7 +259,7 @@ fn parse_version_part(part: &str) -> VersionPart {
     }
     let (num_a, rest) = leading_int(part);
     vp.num_a = num_a;
-    if let Some(rest) = rest.strip_prefix('+') {
+    if rest.strip_prefix('+').is_some() {
         vp.num_a += 1;
         vp.str_b = "pre".to_string();
         vp.has_b = true;

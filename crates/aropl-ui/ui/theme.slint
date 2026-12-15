@@ -1,0 +1,146 @@
+// The shared colours, metrics, and the two small controls the app needs —
+// its own, so no widget library (and none of its embedded icons) is linked.
+
+export global Palette {
+    out property <color> bg: #0f1216;
+    out property <color> surface: #171d24;
+    out property <color> surface-alt: #1f2731;
+    out property <color> border: #2b3542;
+    out property <color> text: #e8edf3;
+    out property <color> text-dim: #93a1b1;
+    out property <color> accent: #3ea8ff;
+    out property <color> accent-dim: #2b7fc4;
+    out property <color> on-accent: #06121c;
+    out property <color> danger: #ff6b6b;
+    out property <color> ok: #35c77a;
+    out property <length> radius: 14px;
+    out property <length> pad: 16px;
+}
+
+// An on/off switch that animates its knob.
+export component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.checked ? Palette.accent : Palette.border;
+
+    knob := Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.checked ? Palette.on-accent : Palette.text-dim;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// A small pill button.
+export component TapButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    width: label.preferred-width + 28px;
+    border-radius: 18px;
+    background: root.enabled ? Palette.surface-alt : Palette.surface;
+    border-width: 1px;
+    border-color: Palette.border;
+    opacity: root.enabled ? 1 : 0.5;
+
+    label := Text {
+        text: root.text;
+        color: Palette.accent;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A settings row: a label, a hint under it, and a switch on the right.
+export component SettingSwitch inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in-out property <bool> checked;
+    callback toggled(bool);
+
+    height: 64px;
+    border-radius: Palette.radius;
+    background: Palette.surface-alt;
+    HorizontalLayout {
+        padding-left: Palette.pad;
+        padding-right: Palette.pad;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Palette.text;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.hint;
+                color: Palette.text-dim;
+                font-size: 12px;
+                visible: root.hint != "";
+                wrap: word-wrap;
+            }
+        }
+        ToggleSwitch {
+            checked <=> root.checked;
+            toggled(v) => { root.toggled(v); }
+        }
+    }
+}
+
+// A settings row that shows the current value and reacts to a tap.
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    callback tapped();
+
+    height: 56px;
+    border-radius: Palette.radius;
+    background: Palette.surface-alt;
+    HorizontalLayout {
+        padding-left: Palette.pad;
+        padding-right: Palette.pad;
+        Text {
+            text: root.title;
+            color: Palette.text;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.value;
+            color: Palette.accent;
+            font-size: 14px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.tapped(); }
+    }
+}

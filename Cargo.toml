@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aropl-core"]
+members = ["crates/aropl-core", "crates/aropl-ui", "crates/aropl-android"]
 
 [workspace.package]
 version = "0.1.0"

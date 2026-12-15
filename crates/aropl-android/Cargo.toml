@@ -1,0 +1,15 @@
+[package]
+name = "aropl-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The thin JNI bridge between Android's VpnService and the Rust core"
+
+[lib]
+name = "aropl_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+aropl-core = { workspace = true }
+serde_json = { workspace = true }

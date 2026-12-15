@@ -13,7 +13,7 @@
 //! library, and only the wanted tags are decoded, which keeps loading a
 //! large file fast.
 
-use super::matcher::{DomainSet, IPSet, DOMAIN_FULL, DOMAIN_PLAIN, DOMAIN_SUFFIX};
+use super::matcher::{DomainSet, IPSet, DOMAIN_PLAIN};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
@@ -284,6 +284,7 @@ pub mod build {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routing::matcher::{DOMAIN_FULL, DOMAIN_SUFFIX};
     use std::collections::HashSet;
     use std::io::Write;
 

@@ -41,12 +41,9 @@ impl Duration {
         if neg {
             buf.push('-');
         }
-        const NS: u128 = 1;
         const US: u128 = 1_000;
         const MS: u128 = 1_000_000;
         const SEC: u128 = 1_000_000_000;
-        const MIN: u128 = 60 * SEC;
-        const HOUR: u128 = 60 * MIN;
         if u < SEC {
             // "500ms", "1.5µs", "3ns"
             let (unit, denom) = if u < US {

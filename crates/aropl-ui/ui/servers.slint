@@ -1,0 +1,93 @@
+import { Palette, TapButton } from "theme.slint";
+
+
+export struct ServerEntry {
+    name: string,
+    code: string,
+    latency: string,
+    selected: bool,
+}
+
+// The location list: every country with its measured delay.
+export component ServersPage inherits Rectangle {
+    in property <[ServerEntry]> servers;
+    in property <string> status;
+    in property <bool> measuring;
+    callback picked(int);
+    callback measure();
+
+    background: Palette.bg;
+
+    VerticalLayout {
+        padding: Palette.pad;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Servers";
+                color: Palette.text;
+                font-size: 22px;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            TapButton {
+                text: root.measuring ? "Testing…" : "Test ping";
+                enabled: !root.measuring;
+                clicked => { root.measure(); }
+            }
+        }
+
+        Text {
+            text: root.status;
+            color: Palette.text-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+            visible: root.status != "";
+        }
+
+        Flickable {
+            VerticalLayout {
+                spacing: 8px;
+                for entry[idx] in root.servers : Rectangle {
+                    height: 56px;
+                    border-radius: Palette.radius;
+                    background: entry.selected ? Palette.surface-alt : Palette.surface;
+                    border-width: 1px;
+                    border-color: entry.selected ? Palette.accent : Palette.border;
+
+                    HorizontalLayout {
+                        padding-left: Palette.pad;
+                        padding-right: Palette.pad;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: entry.name;
+                                color: Palette.text;
+                                font-size: 15px;
+                            }
+                            Text {
+                                text: entry.code;
+                                color: Palette.text-dim;
+                                font-size: 11px;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: entry.latency;
+                            color: entry.selected ? Palette.accent : Palette.text-dim;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    TouchArea {
+                        clicked => { root.picked(idx); }
+                    }
+                }
+            }
+        }
+    }
+}

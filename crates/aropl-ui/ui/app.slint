@@ -1,0 +1,128 @@
+import { Palette } from "theme.slint";
+import { HomePage } from "home.slint";
+import { ServersPage, ServerEntry } from "servers.slint";
+import { SettingsPage } from "settings.slint";
+// The app window: three tabs over the shared state the Rust side drives.
+export component AppWindow inherits Window {
+    default-font-family: "Inter";
+    background: Palette.bg;
+    title: "AROPL VPN";
+
+    // Home
+    in-out property <bool> connected: false;
+    in-out property <bool> pending: false;
+    in-out property <string> state-text: "Off";
+    in-out property <string> server-name: "—";
+    in-out property <string> detail: "";
+    in-out property <string> speed: "—";
+    callback toggle();
+
+    // Servers
+    in-out property <[ServerEntry]> servers: [];
+    in-out property <string> server-status: "";
+    in-out property <bool> measuring: false;
+    callback picked(int);
+    callback measure();
+
+    // Settings, bound to the settings file.
+    in-out property <string> transport: "h2";
+    in-out property <string> ip-version: "auto";
+    in-out property <string> mtu: "automatic";
+    in-out property <string> dns: "automatic";
+    in-out property <bool> dns-fallback: true;
+    in-out property <bool> routing-enabled: false;
+    in-out property <string> routing-region: "ir";
+    in-out property <bool> warp-enabled: true;
+    in-out property <bool> warp-only: false;
+    in-out property <bool> quic: false;
+    in-out property <bool> verbose-logs: false;
+    in-out property <string> hello-split: "auto";
+    in-out property <string> app-rules: "all apps";
+    in-out property <string> version: "";
+    callback transport-tapped();
+    callback ip-version-tapped();
+    callback mtu-tapped();
+    callback dns-tapped();
+    callback routing-region-tapped();
+    callback hello-split-tapped();
+    callback app-rules-tapped();
+    callback dns-fallback-toggled(bool);
+    callback routing-toggled(bool);
+    callback warp-toggled(bool);
+    callback warp-only-toggled(bool);
+    callback quic-toggled(bool);
+    callback verbose-toggled(bool);
+
+    in-out property <int> tab: 0;
+
+    VerticalLayout {
+        // The pages, only the selected one alive.
+        if root.tab == 0 : HomePage {
+            connected: root.connected;
+            pending: root.pending;
+            state-text: root.state-text;
+            server-name: root.server-name;
+            detail: root.detail;
+            speed: root.speed;
+            toggle => { root.toggle(); }
+        }
+        if root.tab == 1 : ServersPage {
+            servers: root.servers;
+            status: root.server-status;
+            measuring: root.measuring;
+            picked(i) => { root.picked(i); }
+            measure => { root.measure(); }
+        }
+        if root.tab == 2 : SettingsPage {
+            transport: root.transport;
+            ip-version: root.ip-version;
+            mtu: root.mtu;
+            dns: root.dns;
+            dns-fallback: root.dns-fallback;
+            routing-enabled: root.routing-enabled;
+            routing-region: root.routing-region;
+            warp-enabled: root.warp-enabled;
+            warp-only: root.warp-only;
+            quic: root.quic;
+            verbose-logs: root.verbose-logs;
+            hello-split: root.hello-split;
+            app-rules: root.app-rules;
+            version: root.version;
+            transport-tapped => { root.transport-tapped(); }
+            ip-version-tapped => { root.ip-version-tapped(); }
+            mtu-tapped => { root.mtu-tapped(); }
+            dns-tapped => { root.dns-tapped(); }
+            routing-region-tapped => { root.routing-region-tapped(); }
+            hello-split-tapped => { root.hello-split-tapped(); }
+            app-rules-tapped => { root.app-rules-tapped(); }
+            dns-fallback-toggled(v) => { root.dns-fallback-toggled(v); }
+            routing-toggled(v) => { root.routing-toggled(v); }
+            warp-toggled(v) => { root.warp-toggled(v); }
+            warp-only-toggled(v) => { root.warp-only-toggled(v); }
+            quic-toggled(v) => { root.quic-toggled(v); }
+            verbose-toggled(v) => { root.verbose-toggled(v); }
+        }
+
+        // The tab bar.
+        Rectangle {
+            height: 64px;
+            background: Palette.surface;
+
+            HorizontalLayout {
+                for label[idx] in ["Home", "Servers", "Settings"] : Rectangle {
+                    background: root.tab == idx ? Palette.surface-alt : transparent;
+                    Text {
+                        text: label;
+                        color: root.tab == idx ? Palette.accent : Palette.text-dim;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.tab = idx; }
+                    }
+                }
+            }
+        }
+    }
+}

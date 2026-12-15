@@ -1,0 +1,32 @@
+[package]
+name = "aropl-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "AROPL VPN's Slint interface"
+
+[lib]
+name = "aropl_ui"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+# The Android activity backend: the Gradle build turns it on, since it needs
+# the Android SDK to generate its Java glue.
+android-backend = ["slint/backend-android-activity-06"]
+
+[dependencies]
+aropl-core = { workspace = true }
+# The software renderer is the smallest one and needs no OpenGL: the app is a
+# few lists and a switch, so it costs less battery than the GPU path.
+slint = { version = "1.13", default-features = false, features = ["compat-1-2", "renderer-software", "std", "image-default-formats"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.13", default-features = false, features = ["compat-1-2", "renderer-software", "backend-winit", "std", "image-default-formats"] }
+
+# The generated code embeds the widgets' icons and decodes them; the facade
+# has no feature for that, so it is turned on here directly.
+i-slint-core = { version = "1.19", features = ["image-decoders"] }
+
+[build-dependencies]
+slint-build = "1.13"

@@ -48,7 +48,7 @@ enum Kind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Rule {
+pub struct Rule {
     kind: Kind,
     /// For Ext: "file.dat:tag"; for Ip: the normalized CIDR.
     value: String,
