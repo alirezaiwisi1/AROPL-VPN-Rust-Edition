@@ -59,6 +59,7 @@ Rust edition, and how far it has been verified. Three states only:
 | Custom MTU (1280–9000) with per-platform default | `tun.rs` | Ported (2 tests) |
 | Per-app routing (excluded packages) | `tun.rs`, Kotlin service | Plan + `addDisallowedApplication` written |
 | Auto-update | — | **Missing** |
+| ABIs | `android/app/build.gradle.kts` | arm64-v8a and x86_64; **armeabi-v7a is blocked** by a Skia/API-26 conflict in its build (see below) |
 | Backup / import of accounts and settings | — | **Missing** |
 | Speed display | `aropl-ui` | Placeholder ("—"); no byte counters yet |
 
@@ -78,6 +79,19 @@ Rust edition, and how far it has been verified. Three states only:
 | TLS fragmentation / ClientHello split | Split points ported (`hellosplit.rs`); sending is **missing** |
 | Network recovery | State machine ported (`state.rs`); no sockets to recover |
 | Sleep after idle (`idle_sleep`) | Scheduler **missing** |
+
+## Two build-level notes
+
+**armeabi-v7a.** Slint's Android backend links Skia, and `skia-bindings`
+compiles the 32-bit ARM toolchain at API 21 while the NDK marks `strtod_l`
+unavailable below API 26, so the v7a build fails inside Skia, not in this
+code. The APK covers arm64-v8a and x86_64 until that is resolved; the
+original's v7a users are the ones who would notice.
+
+**Skia is the interface's cost.** The Android backend of Slint pulls a full
+Skia build, which is neither small nor quick to compile — it contradicts part
+of the size argument in the README. A software-rendered Android backend would
+fix both; until Slint offers one, the APK carries Skia.
 
 ## Why the transport is missing, precisely
 

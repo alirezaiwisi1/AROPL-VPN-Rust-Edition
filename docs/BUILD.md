@@ -24,7 +24,9 @@ Needs the Android SDK (platform 34, build-tools 34), NDK 27, JDK 17, and
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 
-for abi_target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+# arm64-v8a and x86_64 only: the 32-bit build fails inside Skia's own
+# toolchain (API 21 vs the NDK's API 26 requirement).
+for abi_target in aarch64-linux-android x86_64-linux-android; do
   cargo ndk -t "$abi_target" -o android/app/src/main/jniLibs \
     build --release -p aropl-ui -p aropl-android --features aropl-ui/android-backend
 done
