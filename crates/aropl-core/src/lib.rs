@@ -2,6 +2,7 @@
 //! the server list, and the connection's state — everything that decides
 //! what the app does, with no platform code so it can be tested anywhere.
 
+pub mod accounts;
 pub mod config;
 pub mod duration;
 pub mod evasion;

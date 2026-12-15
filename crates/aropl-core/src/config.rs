@@ -883,7 +883,7 @@ pub fn default_data_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DATA_DIR_NAME))
 }
 
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             fs::create_dir_all(dir)?;
