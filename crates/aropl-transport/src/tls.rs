@@ -62,11 +62,25 @@ fn roots() -> Arc<RootCertStore> {
 }
 
 fn config(alpn: &[&str]) -> Arc<ClientConfig> {
+    client_config_with_roots(alpn, roots())
+}
+
+/// A client configuration over an explicit root store: the tunnels need the
+/// same settings as the control plane, and a test needs to trust its own CA.
+pub(crate) fn client_config_with_roots(
+    alpn: &[&str],
+    roots: Arc<RootCertStore>,
+) -> Arc<ClientConfig> {
     let mut cfg = ClientConfig::builder()
-        .with_root_certificates(roots())
+        .with_root_certificates(roots)
         .with_no_client_auth();
     cfg.alpn_protocols = alpn.iter().map(|p| p.as_bytes().to_vec()).collect();
     Arc::new(cfg)
+}
+
+/// The roots the client trusts.
+pub(crate) fn root_store() -> Arc<RootCertStore> {
+    roots()
 }
 
 /// Connect to `host:port` over TLS, offering `alpn` in order.

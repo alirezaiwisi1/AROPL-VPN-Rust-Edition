@@ -87,7 +87,7 @@ impl Response {
 /// Send `req`, over one TLS connection that is closed afterwards.
 pub fn send(req: &Request) -> Result<Response, Error> {
     let (host, port, path) = split_url(&req.url)?;
-    let mut stream = tls::control_plane(&host, req.timeout)?;
+    let mut stream = tls::connect(&host, port, &["h2", "http/1.1"], req.timeout)?;
 
     let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
     let mut has = |name: &str| req.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));

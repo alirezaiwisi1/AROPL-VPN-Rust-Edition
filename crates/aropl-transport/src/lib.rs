@@ -11,7 +11,9 @@ mod error;
 mod hawk;
 pub mod fxa;
 pub mod guardian;
+pub mod h2tunnel;
 pub mod http;
+pub mod runtime;
 pub mod tls;
 
 pub use error::Error;
