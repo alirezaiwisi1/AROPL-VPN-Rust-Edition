@@ -11,6 +11,7 @@ mod error;
 mod hawk;
 pub mod fxa;
 pub mod guardian;
+pub mod h1tunnel;
 pub mod h2tunnel;
 pub mod http;
 pub mod runtime;
@@ -19,7 +20,7 @@ pub mod tls;
 pub use error::Error;
 pub use hawk::{hawk_credentials, hawk_header};
 pub use http::{Body, Request, Response};
-pub use tls::{connect, TlsStream};
+pub use tls::{connect, tunnel_io, TlsStream};
 
 /// The Firefox release whose hello and User-Agent this build presents.
 pub const FIREFOX_MAJOR: u32 = 158;

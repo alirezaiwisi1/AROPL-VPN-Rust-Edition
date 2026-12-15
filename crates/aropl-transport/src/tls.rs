@@ -133,6 +133,28 @@ pub fn control_plane(host: &str, timeout: Duration) -> Result<TlsStream, Error> 
     connect(host, 443, &["h2", "http/1.1"], timeout)
 }
 
+/// The tunnels' TLS, as a tokio stream: `h2` offered, handshake finished.
+///
+/// The tunnel runs on the runtime, so it needs a socket the runtime owns;
+/// the control plane above stays blocking because one request per
+/// connection has nothing to gain from async.
+pub fn tunnel_io(host: &str, port: u16) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, Error> {
+    let config = client_config_with_roots(&["h2"], root_store());
+    crate::runtime::block_on(async move {
+        let tcp = tokio::net::TcpStream::connect((host, port))
+            .await
+            .map_err(|e| Error::Network(format!("{host}:{port}: {e}")))?;
+        tcp.set_nodelay(true).ok();
+        let connector = tokio_rustls::TlsConnector::from(config);
+        let name = ServerName::try_from(host.to_string())
+            .map_err(|e| Error::Network(format!("{host:?} is not a server name: {e}")))?;
+        connector
+            .connect(name, tcp)
+            .await
+            .map_err(|e| Error::Network(format!("TLS handshake with {host}: {e}")))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
