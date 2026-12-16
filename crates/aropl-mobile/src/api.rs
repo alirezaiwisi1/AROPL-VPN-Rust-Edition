@@ -60,7 +60,7 @@ fn handle(d: &Arc<Daemon>, stream: TcpStream) -> std::io::Result<()> {
     reader.read_line(&mut line)?;
     let mut parts = line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or_default().to_string(), parts.next().unwrap_or_default().to_string());
-    let (mut token, mut length) = (String::new(), 0usize);
+    let (mut token, mut length, mut chunked) = (String::new(), 0usize, false);
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
@@ -70,15 +70,22 @@ fn handle(d: &Arc<Daemon>, stream: TcpStream) -> std::io::Result<()> {
             match k.trim().to_ascii_lowercase().as_str() {
                 "x-local-token" => token = v.trim().to_string(),
                 "content-length" => length = v.trim().parse().unwrap_or(0),
+                // Dart's HttpClient sends a body without Content-Length chunked.
+                "transfer-encoding" => chunked = v.to_ascii_lowercase().contains("chunked"),
                 _ => {}
             }
         }
     }
-    let reply = if length > MAX_BODY {
-        err(413, "the request is too large")
-    } else {
+    let body = if chunked {
+        read_chunked(&mut reader)?
+    } else if length <= MAX_BODY {
         let mut body = vec![0u8; length];
         reader.read_exact(&mut body)?;
+        Some(body)
+    } else {
+        None
+    };
+    let reply = if let Some(body) = body {
         if !constant_eq(token.as_bytes(), d.token.as_bytes()) {
             err(401, "missing or wrong local token")
         } else {
@@ -86,6 +93,8 @@ fn handle(d: &Arc<Daemon>, stream: TcpStream) -> std::io::Result<()> {
             let (path, query) = target.split_once('?').unwrap_or((&target, ""));
             route(d, &method, path, query, &json)
         }
+    } else {
+        err(413, "the request is too large")
     };
     let text = reply.body.to_string();
     let mut out = stream;
@@ -97,6 +106,34 @@ fn handle(d: &Arc<Daemon>, stream: TcpStream) -> std::io::Result<()> {
         text
     )?;
     out.flush()
+}
+
+/// A chunked request body; None when it passes MAX_BODY.
+fn read_chunked(r: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    loop {
+        let mut size = String::new();
+        r.read_line(&mut size)?;
+        let size = usize::from_str_radix(size.trim().split(';').next().unwrap_or("0"), 16)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        if size == 0 {
+            // Trailers end with an empty line.
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line)? == 0 || line.trim().is_empty() {
+                    return Ok(Some(body));
+                }
+            }
+        }
+        if body.len() + size > MAX_BODY {
+            return Ok(None);
+        }
+        let start = body.len();
+        body.resize(start + size, 0);
+        r.read_exact(&mut body[start..])?;
+        let mut crlf = [0u8; 2];
+        r.read_exact(&mut crlf)?;
+    }
 }
 
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {
@@ -385,6 +422,12 @@ mod tests {
         assert_eq!(route(&d, "PUT", "/api/settings", "", &json!({ "config": cfg })).status, 200);
         assert_eq!(d.accounts().len(), 1);
         assert_eq!(route(&d, "GET", "/api/accounts", "", &Value::Null).body["accounts"][0]["email"], "a@example.com");
+    }
+
+    #[test]
+    fn chunked_bodies_are_read() {
+        let mut r = std::io::Cursor::new(b"6\r\n{\"a\":1\r\n1\r\n}\r\n0\r\n\r\n".to_vec());
+        assert_eq!(read_chunked(&mut r).unwrap().unwrap(), b"{\"a\":1}");
     }
 
     #[test]
