@@ -39,8 +39,11 @@ jobs:
       # directly, before cargo-ndk's environment reaches it.
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
-      NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
+      # NDK 29, not 27: Skia's prebuilt binaries call libc++'s
+      # std::__hash_memory, which NDK 27's libc++_static lacks, so the UI
+      # library failed to load and the app closed at launch.
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
+      NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
       ANDROID_PLATFORM: android-34
       ANDROID_JAR: /usr/local/lib/android/sdk/platforms/android-34/android.jar
     steps:
