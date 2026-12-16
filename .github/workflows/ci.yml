@@ -39,11 +39,12 @@ jobs:
       # directly, before cargo-ndk's environment reaches it.
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      # NDK 29, not 27: Skia's prebuilt binaries call libc++'s
-      # std::__hash_memory, which NDK 27's libc++_static lacks, so the UI
-      # library failed to load and the app closed at launch.
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
-      NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
+      # NDK 30 or newer: Skia 0.157's prebuilt binaries call libc++'s
+      # std::__hash_memory, which only NDK 30's libc++_static has. With an
+      # older NDK the UI library links but cannot load, and the app closes at
+      # launch (slint-ui/slint#14824).
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
+      NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
       ANDROID_PLATFORM: android-34
       ANDROID_JAR: /usr/local/lib/android/sdk/platforms/android-34/android.jar
     steps:
