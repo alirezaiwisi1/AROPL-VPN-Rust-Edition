@@ -497,9 +497,8 @@ mod tests {
     /// share one folder, so writing it per test raced and truncated it.
     fn geo_dir() -> std::path::PathBuf {
         static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-        if let Some(dir) = DIR.get() {
-            return dir.clone();
-        }
+        // get_or_init: parallel tests must not write the files while another reads them.
+        DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("aropl-router-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -519,8 +518,9 @@ mod tests {
             build::geoip("ir", &[(10, 10, 34, 0, 24), (5, 22, 0, 0, 16)]),
         )
         .unwrap();
-        DIR.set(dir.clone()).ok();
         dir
+        })
+        .clone()
     }
 
     #[test]
