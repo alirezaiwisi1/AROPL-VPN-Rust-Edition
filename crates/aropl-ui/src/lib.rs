@@ -625,11 +625,15 @@ fn next_hello_split(current: &str) -> &'static str {
 #[cfg(all(target_os = "android", feature = "android-backend"))]
 #[no_mangle]
 pub fn android_main(app: slint::android::AndroidApp) {
+    // The working directory is `/` here, so the relative default is not
+    // writable; use the app's files dir, the one MainActivity watches.
+    let dir = app
+        .internal_data_path()
+        .unwrap_or_else(aropl_core::config::default_data_dir);
     if let Err(e) = slint::android::init(app) {
         eprintln!("AROPL VPN: the Android platform did not start: {e}");
         return;
     }
-    let dir = aropl_core::config::default_data_dir();
     match App::new(dir.clone(), Box::new(ServiceTunnel::new(dir))) {
         Ok(app) => {
             // The service establishes the interface on its own thread, so the
