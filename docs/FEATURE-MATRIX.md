@@ -69,10 +69,13 @@ Rust edition, and how far it has been verified. Three states only:
 | --- | --- |
 | Firefox Account sign-in (OAuth, `fxa`) | Written (`transport::fxa`), 9 tests; **not wired to the UI**, and Fastly's HTTP 406 challenge is refused rather than solved |
 | Guardian device registration, proxy pass, quota | Written (`transport::guardian`), 7 tests; **not called live** (no account on this machine) |
+| Account store and manager | Written (`core::accounts`, `core::accounts_manager`), 18 tests |
+| Transport choice and failover | Written (`core::transport`), 7 tests |
+| The engine (account → pass → session) | Written (`transport::engine`), 3 tests; **the only path tested is the failure with no account** |
 | uTLS Firefox ClientHello fingerprint | **Missing** — `shaped-rustls` is vendored-ready, no profile written |
-| HTTP/2 tunnel (CONNECT over TLS) | Written (`transport::h2tunnel`), 5 tests against a local h2 proxy; **never run against Mozilla's proxy** |
-| HTTP/3 / QUIC tunnel | **Missing** |
-| HTTP/1.1 tunnel | **Missing** (`http.rs` is the control plane only) |
+| HTTP/2 tunnel (CONNECT over TLS) | Written (`transport::h2tunnel`), 6 tests against a local h2 proxy. **Verified once end to end against `bru148.m1.fastly-masque.net:2499`**: the session opened and the CONNECT was accepted as a request, answered `HTTP 400: parsing JWT failed` because there was no account to mint a pass |
+| HTTP/1.1 tunnel | Written (`transport::h1tunnel`), 4 tests over a plain-socket proxy; **never run against Mozilla's proxy** (its tests bypass TLS via `connect_over`) |
+| HTTP/3 / QUIC tunnel | **Missing** — `transport_order` lists it, `dial` falls back to HTTP/2 |
 | WARP (MASQUE) engine and its registration | **Missing** |
 | Upstream SOCKS5/HTTP proxy | **Missing** (settings + validation ported) |
 | API relay and shared relay pool | **Missing** (settings + validation ported) |
@@ -97,12 +100,24 @@ fix both; until Slint offers one, the APK carries Skia.
 
 `crates/aropl-transport` now holds the control plane: TLS over `rustls` +
 `ring` + `webpki-roots`, a hand-written HTTP/1.1 client, HAWK, FxA sign-in
-and refresh, Guardian's pass and quota, and an HTTP/2 CONNECT tunnel on
-`h2` with PING keepalive. Its tests use a local proxy; nothing here has
-signed in to a real account, so every claim about Mozilla's servers is
-still a claim about Mozilla's documented protocol, not an observed one.
+and refresh, Guardian's pass and quota, an HTTP/1.1 CONNECT tunnel, and an
+HTTP/2 CONNECT tunnel on `h2` with PING keepalive. Above them sits
+`transport::engine`, which turns a stored account into a pass and a session
+and implements `aropl_ui::Tunnel`. Its tests use a local proxy; nothing here
+has signed in to a real account, so every claim about Mozilla's servers is
+still a claim about Mozilla's documented protocol, not an observed one —
+with one exception, recorded above: an HTTP/2 session and CONNECT against a
+real edge, refused only for the missing JWT.
 
 The parts that remain are the ones the original spends its hardest code on:
-the Firefox ClientHello profile, the HTTP/1.1 and HTTP/3 tunnels, and WARP.
-The traits they plug into — `resolver::TlsTransport` and `aropl_ui::Tunnel`
-— are already there, so each is a module rather than a redesign.
+the Firefox ClientHello profile, the HTTP/3 tunnel, WARP, and the local
+SOCKS5 listener that carries the app's traffic into a tunnel. The traits they
+plug into — `resolver::TlsTransport` and `aropl_ui::Tunnel` — are already
+there, so each is a module rather than a redesign.
+
+What the released APK can and cannot do: it installs, opens the interface,
+reads and writes its settings, loads the server list, and creates the Android
+VpnService interface that the Rust core configures. It **cannot carry
+traffic**, because the engine is not yet wired to the interface
+(`App::new` is still given `UnavailableTunnel`) and there is no local
+listener — the release notes say this too.

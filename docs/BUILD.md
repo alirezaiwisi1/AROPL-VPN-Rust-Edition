@@ -20,6 +20,11 @@ sudo apt-get install -y pkg-config libfontconfig-dev libxkbcommon-dev \
 Needs the Android SDK (platform 34, build-tools 34), NDK 27, JDK 17, and
 `cargo-ndk`:
 
+Signed with `android/keystore/aropl-release.p12` (password in
+`android/keystore.properties`). That key is deliberate and public: it lets
+each build install over the one before it. Replace both files with your own
+for a store listing — and never reuse this one there.
+
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
@@ -36,6 +41,10 @@ cd android && gradle assembleRelease
 
 CI does exactly this (`.github/workflows/ci.yml`) and uploads the APK. That is
 the only place the APK path has been exercised.
+
+Every push to `main` also publishes the APK as a GitHub Release, tagged
+`apk-<short sha>`, with its SHA-256 in the notes — that is the download link
+to hand to a phone.
 
 ## How this was developed, and the limits of that
 
