@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aropl-core", "crates/aropl-transport", "crates/aropl-ui", "crates/aropl-android"]
+members = ["crates/aropl-core", "crates/aropl-transport", "crates/aropl-mobile"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,5 +19,7 @@ regex = "1"
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# unwind: a panic in a JNI call becomes a Java exception (aropl-mobile),
+# not the app closing.
+panic = "unwind"
 strip = true

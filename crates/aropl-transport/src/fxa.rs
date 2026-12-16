@@ -12,11 +12,9 @@
 //! 4. Every start after the first renews with `grant_type=refresh_token`,
 //!    which needs no session at all.
 //!
-//! Deliberately not here: Mozilla's edge answers a sign-in it dislikes with
-//! HTTP 406 and a JavaScript proof-of-work challenge. Solving that is a
-//! browser-shaped program of its own, so this crate reports
-//! `Error::ChallengeBlocked` and the UI offers the app's own sign-in. See
-//! docs/FEATURE-MATRIX.md.
+//! Mozilla's edge answers a sign-in it dislikes with HTTP 406 and Fastly's
+//! client challenge; `exchange` solves it (challenge.rs) and repeats the
+//! call, as the original does.
 
 use crate::hawk::{self, FIREFOX_CLIENT_ID, OAUTH_SCOPE};
 use crate::{http, Error, Request};
@@ -319,12 +317,54 @@ fn oauth_request(url: &str, body: Vec<u8>) -> Request {
         .timeout(TIMEOUT)
 }
 
+/// How many times a call answered 406 re-solves Fastly's challenge, as the
+/// original's maxChallengeAttempts bounds it.
+const CHALLENGE_ATTEMPTS: usize = 3;
+
 fn exchange(req: Request, operation: &str) -> Result<http::Response, Error> {
-    let resp = http::send(&req)?;
-    if resp.ok() {
-        return Ok(resp);
+    let mut solved = 0;
+    loop {
+        let resp = http::send(&req)?;
+        if resp.ok() {
+            return Ok(resp);
+        }
+        // 406 is Fastly's bot check: solve its challenge, then repeat the
+        // call with the cookie it issued (challenge.rs).
+        if resp.status == 406 && solved < CHALLENGE_ATTEMPTS {
+            solved += 1;
+            match crate::challenge::solve() {
+                Ok(()) => continue,
+                Err(e @ Error::Protocol(_)) if e.to_string().contains("CAPTCHA") => return Err(e),
+                Err(_) => return Err(Error::ChallengeBlocked),
+            }
+        }
+        return Err(failure(operation, &resp));
     }
-    Err(failure(operation, &resp))
+}
+
+/// Confirm a sign-in with the code from the account's authenticator app
+/// (verification method "totp-2fa").
+pub fn verify_totp(session_token: &str, code: &str) -> Result<(), Error> {
+    let (id, key) = hawk::hawk_credentials(session_token, "sessionToken")?;
+    let url = format!("{AUTH_SERVER}/session/verify/totp");
+    let text = json_text(&serde_json::json!({ "code": code.trim() }));
+    let header = hawk::hawk_header("POST", &url, &id, &key, &text)?;
+    let resp = exchange(
+        with_firefox(Request::post(&url, text.into_bytes()).header("Authorization", &header)),
+        "authenticator code",
+    )?;
+    let ok: serde_json::Value = parse(&resp, "authenticator code")?;
+    if ok["success"] == true {
+        Ok(())
+    } else {
+        Err(Error::Http {
+            operation: "authenticator code".into(),
+            status: 400,
+            errno: 183,
+            body: resp.text(),
+            reauth: false,
+        })
+    }
 }
 
 /// A non-2xx answer, in the terms the caller branches on.

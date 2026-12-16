@@ -87,12 +87,24 @@ impl Response {
 /// Send `req`, over one TLS connection that is closed afterwards.
 pub fn send(req: &Request) -> Result<Response, Error> {
     let (host, port, path) = split_url(&req.url)?;
-    let mut stream = tls::connect(&host, port, &["h2", "http/1.1"], req.timeout)?;
+    // HTTP/1.1 only: this function writes an HTTP/1.1 request, so offering h2
+    // would let the server pick a protocol it then cannot read.
+    let mut stream = tls::connect(&host, port, &["http/1.1"], req.timeout)?;
 
     let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
-    let mut has = |name: &str| req.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
+    let has = |name: &str| req.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
     head.push_str(&format!("Host: {host}\r\n"));
+    if !has("cookie") {
+        let cookies = jar_cookies(&host);
+        if !cookies.is_empty() {
+            head.push_str(&format!("Cookie: {cookies}\r\n"));
+        }
+    }
     for (name, value) in &req.headers {
+        // An empty Cookie only keeps the shared jar out (challenge.rs).
+        if value.is_empty() && name.eq_ignore_ascii_case("cookie") {
+            continue;
+        }
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     // The control plane takes identity encoding; a compressed response would
@@ -120,7 +132,101 @@ pub fn send(req: &Request) -> Result<Response, Error> {
     stream
         .read_to_end(&mut raw)
         .map_err(|e| Error::Network(format!("reading {host}: {e}")))?;
-    parse(&raw, req.method == "HEAD")
+    let resp = parse(&raw, req.method == "HEAD")?;
+    if !has("cookie") {
+        store_cookies(&host, resp.header("set-cookie"));
+    }
+    Ok(resp)
+}
+
+/// The cookies the control plane earned (Fastly's challenge cookie, for
+/// one): `(domain, name, value)`, a domain matching itself and its
+/// subdomains. A request that sets its own `Cookie` header bypasses it.
+static JAR: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn domain_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+/// The `Cookie` header value for `host`, or "".
+pub fn jar_cookies(host: &str) -> String {
+    let jar = JAR.lock().unwrap_or_else(|e| e.into_inner());
+    jar.iter()
+        .filter(|(d, _, _)| domain_matches(host, d))
+        .map(|(_, n, v)| format!("{n}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Keep a cookie for `domain` (and its subdomains), replacing one of the
+/// same name.
+pub fn set_cookie(domain: &str, name: &str, value: &str) {
+    let mut jar = JAR.lock().unwrap_or_else(|e| e.into_inner());
+    jar.retain(|(d, n, _)| !(d == domain && n == name));
+    jar.push((domain.to_string(), name.to_string(), value.to_string()));
+}
+
+/// Parse `Set-Cookie` lines (one per line, as `parse` joins them) into
+/// `(domain, name, value)`, the domain defaulting to `host`.
+pub fn parse_set_cookies(host: &str, lines: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+        let mut parts = line.split(';');
+        let Some((name, value)) = parts.next().and_then(|p| p.split_once('=')) else {
+            continue;
+        };
+        let mut domain = host.to_string();
+        for attr in parts {
+            if let Some((k, v)) = attr.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("domain") {
+                    domain = v.trim().trim_start_matches('.').to_ascii_lowercase();
+                }
+            }
+        }
+        out.push((domain, name.trim().to_string(), value.trim().to_string()));
+    }
+    out
+}
+
+fn store_cookies(host: &str, lines: &str) {
+    for (d, n, v) in parse_set_cookies(host, lines) {
+        set_cookie(&d, &n, &v);
+    }
+}
+
+/// `GET https://{host}{path}` over an already open byte stream, such as a
+/// tunnel through Mozilla's proxy: TLS to `host` inside it, HTTP/1.1, one
+/// request. This is how the engine proves traffic flows.
+pub fn get_over<S: Read + Write>(io: S, host: &str, path: &str) -> Result<Response, Error> {
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|e| Error::Network(format!("{host:?}: {e}")))?;
+    let conn = rustls::ClientConnection::new(tls::client_config_with_roots(&["http/1.1"], tls::root_store()), name)
+        .map_err(|e| Error::Network(format!("TLS setup for {host}: {e}")))?;
+    let mut stream = rustls::StreamOwned::new(conn, io);
+    let head = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        crate::user_agent()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.flush())
+        .map_err(|e| Error::Network(format!("GET {host}{path}: {e}")))?;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            // A tunnel that ends without TLS close_notify still delivered
+            // what it had; parse decides whether that was the whole answer.
+            Err(e) if !raw.is_empty() => {
+                let _ = e;
+                break;
+            }
+            Err(e) => return Err(Error::Network(format!("reading {host}{path}: {e}"))),
+        }
+    }
+    parse(&raw, false)
 }
 
 /// Split into the pieces the request line and HAWK both need.
@@ -182,8 +288,12 @@ fn parse(raw: &[u8], head_only: bool) -> Result<Response, Error> {
             .ok_or_else(|| Error::Protocol(format!("header line without a colon: {line:?}")))?;
         headers
             .entry(name.trim().to_ascii_lowercase())
-            .or_insert_with(String::new)
-            .push_str(value.trim());
+            .and_modify(|v: &mut String| {
+                // Repeated headers (Set-Cookie) stay apart, one per line.
+                v.push('\n');
+                v.push_str(value.trim());
+            })
+            .or_insert_with(|| value.trim().to_string());
     }
 
     if head_only || status == 204 || status == 304 {
@@ -293,6 +403,16 @@ mod tests {
     fn a_response_without_headers_is_refused() {
         assert!(parse_bytes(b"garbage").is_err());
         assert!(parse_bytes(b"HTTP/1.1 200\r\n\r\n").is_ok());
+    }
+
+    #[test]
+    fn set_cookie_lines_keep_their_domain() {
+        let r = parse_bytes(b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1; Path=/\r\nSet-Cookie: b=2; Domain=.firefox.com; Secure\r\nContent-Length: 0\r\n\r\n").unwrap();
+        let c = parse_set_cookies("accounts.firefox.com", r.header("set-cookie"));
+        assert_eq!(c[0], ("accounts.firefox.com".into(), "a".into(), "1".into()));
+        assert_eq!(c[1], ("firefox.com".into(), "b".into(), "2".into()));
+        assert!(domain_matches("api.accounts.firefox.com", "firefox.com"));
+        assert!(!domain_matches("evilfirefox.com", "firefox.com"));
     }
 
     #[test]

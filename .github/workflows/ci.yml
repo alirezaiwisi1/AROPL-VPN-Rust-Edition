@@ -6,47 +6,27 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # The original app's Flutter (AROPL-VPN v1.0.38, .github/workflows/build.yml).
+  FLUTTER_VERSION: 3.50.1
+  # The NDK app/android/app/build.gradle.kts names (ndkVersion).
+  NDK_VERSION: 30.0.16248370
+  APP_VERSION: 1.0.38
+
 jobs:
   core:
-    name: Core tests
+    name: Rust tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install the Linux GUI dependencies Slint needs to link
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig-dev libxkbcommon-dev libwayland-dev \
-            libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - name: Test the core
-        run: cargo test -p aropl-core --all-targets
-      - name: Test the transport
-        run: cargo test -p aropl-transport
-      - name: Check the interface
-        run: cargo check -p aropl-ui --all-targets
-      - name: Check the JNI bridge
-        run: cargo check -p aropl-android
+      - name: Test the core, the transport and the mobile engine
+        run: cargo test -p aropl-core -p aropl-transport -p aropl-mobile --all-targets
 
   apk:
     name: Android build
     runs-on: ubuntu-latest
     needs: core
-    env:
-      # The ubuntu-latest image ships an Android SDK and NDK; using it saves
-      # the download and keeps the paths stable. ANDROID_JAR is set
-      # explicitly because the Slint Android backend's build script reads it
-      # directly, before cargo-ndk's environment reaches it.
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      # NDK 30 or newer: Skia 0.157's prebuilt binaries call libc++'s
-      # std::__hash_memory, which only NDK 30's libc++_static has. With an
-      # older NDK the UI library links but cannot load, and the app closes at
-      # launch (slint-ui/slint#14824).
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
-      NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
-      ANDROID_PLATFORM: android-34
-      ANDROID_JAR: /usr/local/lib/android/sdk/platforms/android-34/android.jar
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,58 +35,63 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-      - name: Check the preinstalled Android SDK
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: NDK and cargo-ndk
         run: |
           set -euo pipefail
-          ls "$ANDROID_HOME/platforms"
-          test -f "$ANDROID_JAR"
-          ls "$ANDROID_HOME/ndk"
-          test -d "$ANDROID_NDK_HOME"
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-      - name: Build hev-socks5-tunnel, the library that turns packets into SOCKS5
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      - name: Build the Rust core for every ABI
         run: |
           set -euo pipefail
-          # Gradle builds it with the NDK (see app/build.gradle.kts): the JNI
-          # entry points carry the Java class they bind to, so the released
-          # binaries — compiled against hev's own class — cannot be used.
-          mkdir -p android/app/src/main/jniLibs
-      - name: Build the Rust libraries for every ABI
+          # libaropl_mobile.so: the mobile.Mobile natives the app's Kotlin calls
+          # (app/android/app/src/main/java/mobile/Mobile.java). --platform is
+          # the app's minSdk.
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 24 \
+            -o app/android/app/src/main/jniLibs build --release -p aropl-mobile
+          ls -l app/android/app/src/main/jniLibs/*
+      - name: The original app's checks
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build the APKs
+        working-directory: app
         run: |
           set -euo pipefail
+          # The update check reads this repository's manifest, which offers no
+          # version newer than this build, so the app never offers the
+          # original (another package) as an update.
+          defines="--dart-define=APP_VERSION=$APP_VERSION \
+            --dart-define=UPDATE_MANIFEST_URL=https://raw.githubusercontent.com/${{ github.repository }}/main/.github/updates.json \
+            --dart-define=UPDATE_MANIFEST_MIRROR=https://cdn.jsdelivr.net/gh/${{ github.repository }}@main/.github/updates.json"
+          mkdir -p ../out
+          flutter build apk --release --split-per-abi $defines
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            case "$abi" in
-              arm64-v8a)   target=aarch64-linux-android ;;
-              armeabi-v7a) target=armv7-linux-androideabi ;;
-              x86_64)      target=x86_64-linux-android ;;
-            esac
-            # --platform 26 is the app's minSdk. cargo-ndk defaults to 21, and
-            # the NDK's C++ headers refuse to compile below 26: Skia has
-            # prebuilt binaries for arm64-v8a and x86_64 but not armeabi-v7a,
-            # so only that ABI compiles it from source and only that one failed.
-            cargo ndk -t "$target" --platform 26 -o android/app/src/main/jniLibs \
-              build --release -p aropl-ui -p aropl-android --features aropl-ui/android-backend
+            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../out/app-$abi.apk"
           done
-      - name: Install Gradle
-        run: |
-          curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-          unzip -q gradle.zip -d "$HOME"
-          echo "$HOME/gradle-8.10.2/bin" >> "$GITHUB_PATH"
-      - name: Assemble the APK
-        working-directory: android
-        run: gradle --no-daemon assembleRelease
-      - name: Verify every APK is signed
+          flutter build apk --release $defines
+          cp build/app/outputs/flutter-apk/app-release.apk ../out/app-universal.apk
+      - name: Verify every APK is signed and carries the Rust core
         run: |
           set -euo pipefail
-          for apk in android/app/build/outputs/apk/release/*.apk; do
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          for apk in out/*.apk; do
             echo "apk: $apk"
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+            "$signer" verify --print-certs "$apk" | head -3
+            unzip -l "$apk" | grep -q 'libaropl_mobile.so' || { echo "::error::$apk has no libaropl_mobile.so"; exit 1; }
           done
       - uses: actions/upload-artifact@v4
         with:
           name: aropl-vpn-rust-edition-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: out/*.apk
           if-no-files-found: error
 
   release:
@@ -122,28 +107,16 @@ jobs:
           name: aropl-vpn-rust-edition-apk
           path: apk
       - name: Name the files and compute their hashes
-        id: apk
         run: |
           set -euo pipefail
-          # Gradle writes one APK per ABI plus the universal one, named by the
-          # ABI it carries. Each keeps its ABI in the published name.
           short="${GITHUB_SHA::7}"
-          for src in apk/*.apk; do
-            base=$(basename "$src" .apk)
-            case "$base" in
-              *arm64-v8a*)   abi=arm64-v8a ;;
-              *armeabi-v7a*) abi=armeabi-v7a ;;
-              *x86_64*)      abi=x86_64 ;;
-              *universal*)   abi=universal ;;
-              *)             abi=universal ;;
-            esac
+          for abi in arm64-v8a armeabi-v7a x86_64 universal; do
             out="AROPL-VPN-Rust-Edition-$short-$abi.apk"
-            cp "$src" "$out"
+            cp "apk/app-$abi.apk" "$out"
             echo "$out" >> files.txt
             echo "$(sha256sum "$out" | cut -d' ' -f1)  $out" >> sums.txt
           done
           cat sums.txt
-          { echo "files<<EOF"; cat files.txt; echo EOF; } >> "$GITHUB_OUTPUT"
       - name: Publish a release for this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,22 +128,22 @@ jobs:
             exit 0
           fi
           cat > notes.md <<EOF
-          Android build of commit ${GITHUB_SHA}.
+          Android build of commit ${GITHUB_SHA}: the original AROPL VPN app
+          (Flutter UI of v${APP_VERSION}) on the Rust engine.
 
           \`\`\`
           $(cat sums.txt)
           \`\`\`
 
-          **Which file to install:** \`arm64-v8a\` for any phone from the last
-          few years, \`armeabi-v7a\` for an older 32-bit phone, and
-          \`universal\` if you are not sure — it carries all of them and is
-          larger. minSdk 26, targetSdk 34. Signed with the project's shared
-          key, so it installs over earlier builds from this repository.
+          **Which file to install:** \`arm64-v8a\` for most phones,
+          \`armeabi-v7a\` for an older 32-bit phone, \`universal\` if unsure.
+          Package \`com.aropl.vpn\`, so it installs beside the original.
+          Signed with the project's shared test key.
 
-          The app carries traffic through the VpnService interface the Rust
-          core configures: hev-socks5-tunnel turns packets into SOCKS5
-          connections that the core tunnels to Mozilla. What is still being
-          ported is listed in \`docs/FEATURE-MATRIX.md\`.
+          Ported in Rust: Firefox Account sign-in (with Fastly's challenge),
+          backup import, Guardian proxy pass, and the HTTP/2 tunnel. Not
+          ported yet (they say so in the app): WARP, HTTP/3, routing,
+          delay test, proxy mode. See \`docs/PORTING.md\`.
           EOF
           gh release create "$tag" $(cat files.txt) \
             --repo "$GITHUB_REPOSITORY" \

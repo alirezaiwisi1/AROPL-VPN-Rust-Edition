@@ -136,6 +136,9 @@ struct Inner {
 /// Accounts, Guardian and the tunnels, as one thing the interface can drive.
 pub struct Engine {
     endpoint: String,
+    /// The chosen location's proxies, `host:port`, first tried first
+    /// (`set_servers`); a failed one moves to the back.
+    servers: Mutex<Vec<String>>,
     store: Store,
     manager: Mutex<Manager>,
     inner: Mutex<Inner>,
@@ -154,6 +157,7 @@ impl Engine {
         let manager = Manager::new(store_open(data_dir)?, &order, policy, &state_path)?;
         Ok(Engine {
             endpoint: cfg.network.guardian_endpoint.clone(),
+            servers: Mutex::new(Vec::new()),
             store,
             manager: Mutex::new(manager),
             inner: Mutex::new(Inner {
@@ -165,6 +169,15 @@ impl Engine {
             }),
             state_path,
         })
+    }
+
+    /// The proxies of the chosen location, from Mozilla's server list. The
+    /// open session, if any, is closed so the next tunnel uses them.
+    pub fn set_servers(&self, servers: Vec<String>) {
+        if let Ok(mut s) = self.servers.lock() {
+            *s = servers;
+        }
+        self.stop();
     }
 
     /// The connected server and pass, if a session is open.
@@ -219,9 +232,25 @@ impl Engine {
         inner.connected = None;
 
         let (account, pass) = self.pass_for(&mut inner)?;
-        let server = proxy_for(&self.endpoint, &account)?;
+        let server = self
+            .servers
+            .lock()
+            .ok()
+            .and_then(|s| s.first().cloned())
+            .ok_or_else(|| Error::Network("no proxy server for the chosen location yet (the server list is not loaded)".into()))?;
         let transport = inner.transports.current().to_string();
-        let session = dial(&transport, &server, &pass)?;
+        let session = match dial(&transport, &server, &pass) {
+            Ok(session) => session,
+            Err(e) => {
+                // The next attempt tries the location's next server.
+                if let Ok(mut s) = self.servers.lock() {
+                    if s.len() > 1 {
+                        s.rotate_left(1);
+                    }
+                }
+                return Err(e);
+            }
+        };
         inner.connected = Some(Connected {
             server,
             uid: pass.uid.clone(),
@@ -370,6 +399,30 @@ impl Engine {
         result
     }
 
+    /// The account the manager would use now.
+    pub fn active_account(&self) -> Option<Account> {
+        self.manager
+            .lock()
+            .ok()
+            .and_then(|m| m.active().cloned().or_else(|| m.candidate(&[]).ok()))
+    }
+
+    /// Every account the manager knows, with its status and usage.
+    pub fn accounts(&self) -> Vec<Account> {
+        self.manager.lock().map(|m| m.accounts()).unwrap_or_default()
+    }
+
+    /// Use `id` from now on; the open session closes.
+    pub fn activate(&self, id: &str) -> Result<(), String> {
+        self.manager.lock().map_err(|_| "the manager is poisoned".to_string())?.activate(id)?;
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.account = None;
+            inner.pass = None;
+        }
+        self.stop();
+        Ok(())
+    }
+
     /// Close the session, leaving the accounts as they are.
     pub fn stop(&self) {
         if let Ok(mut inner) = self.inner.lock() {
@@ -388,31 +441,6 @@ impl Engine {
 /// given and the engine needs its own handle for credentials.
 fn store_open(data_dir: &Path) -> Result<Store, String> {
     Store::open(data_dir).map_err(|e| format!("opening the account store: {e}"))
-}
-
-/// The proxy `host:port` for an account: the recommended location's server,
-/// or the endpoint's own host as the last resort.
-///
-/// The pass belongs to the account, not the server, so any of Mozilla's
-/// servers accepts it; the choice of which to use belongs to the server list,
-/// which the interface already loads.
-fn proxy_for(endpoint: &str, _account: &Account) -> Result<String, Error> {
-    let host = endpoint
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    if host.is_empty() {
-        return Err(Error::Network(format!(
-            "{endpoint:?} is not a Guardian endpoint"
-        )));
-    }
-    Ok(if host.contains(':') {
-        host.to_string()
-    } else {
-        format!("{host}:443")
-    })
 }
 
 /// Open a session over `transport` to `server` with `pass`.
@@ -461,22 +489,6 @@ mod tests {
             id: id.to_string(),
             enabled: true,
         }
-    }
-
-    /// The endpoint's host is the last resort's server, with the port the URL
-    /// implies.
-    #[test]
-    fn the_endpoint_names_the_fallback_server() {
-        let account = Account::default();
-        assert_eq!(
-            proxy_for("https://vpn.mozilla.org", &account).unwrap(),
-            "vpn.mozilla.org:443"
-        );
-        assert_eq!(
-            proxy_for("http://relay.example:8080/", &account).unwrap(),
-            "relay.example:8080"
-        );
-        assert!(proxy_for("", &account).is_err());
     }
 
     /// An engine over an empty store has no account, and says so rather than

@@ -1,0 +1,21 @@
+[package]
+name = "aropl-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Rust engine behind the original Flutter app: the gomobile `mobile.Mobile` interface over JNI, and the core's local HTTP API"
+
+[lib]
+name = "aropl_mobile"
+# cdylib for Android; rlib so the tests and the host check build.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aropl-core = { workspace = true }
+aropl-transport = { workspace = true }
+serde_json = { workspace = true }
+ring = "0.17"
+jni-sys = "0.4"
+base64 = "0.22"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud backup and device-to-device transfer (Android 12 and later):
+     reusable app data, but not account credentials, keys, or the
+     settings (passwords). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="core/accounts/" />
+        <!-- WARP's identity and private key; two phones must not share it. -->
+        <exclude domain="file" path="core/warp/" />
+        <!-- The settings hold the proxy's and the upstream proxy's passwords. -->
+        <exclude domain="file" path="core/config.json" />
+        <exclude domain="file" path="core/logs/" />
+        <exclude domain="file" path="core/routing/" />
+        <exclude domain="file" path="core/servers.json" />
+        <exclude domain="file" path="core/status.json" />
+        <exclude domain="file" path="core/local-api.token" />
+        <exclude domain="file" path="core/tun2socks.yml" />
+        <exclude domain="file" path="core/update/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="core/accounts/" />
+        <!-- WARP's identity and private key; two phones must not share it. -->
+        <exclude domain="file" path="core/warp/" />
+        <!-- The settings hold the proxy's and the upstream proxy's passwords. -->
+        <exclude domain="file" path="core/config.json" />
+        <exclude domain="file" path="core/logs/" />
+        <exclude domain="file" path="core/routing/" />
+        <exclude domain="file" path="core/servers.json" />
+        <exclude domain="file" path="core/status.json" />
+        <exclude domain="file" path="core/local-api.token" />
+        <exclude domain="file" path="core/tun2socks.yml" />
+        <exclude domain="file" path="core/update/" />
+    </device-transfer>
+</data-extraction-rules>

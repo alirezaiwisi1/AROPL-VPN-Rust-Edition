@@ -7,6 +7,7 @@
 //! Mozilla's servers expect: the FxA onepw credential derivation, HAWK
 //! request signing, and Guardian's token endpoints.
 
+pub mod challenge;
 mod error;
 pub mod engine;
 mod hawk;
