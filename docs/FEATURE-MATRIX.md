@@ -48,8 +48,11 @@ Rust edition, and how far it has been verified. Three states only:
 
 | Feature | Where | State |
 | --- | --- | --- |
-| `VpnService` interface build from the core's JSON plan | `android/.../AroplVpnService.kt` | Written |
-| VPN permission flow, minimal Kotlin | `android/.../MainActivity.kt` | Written |
+| `VpnService` interface build from the core's JSON plan | `android/.../AroplVpnService.kt` | Written; foreground service with the notification Android 14 requires |
+| VPN permission flow, minimal Kotlin | `android/.../MainActivity.kt` | Written; starts the service only when the interface asks |
+| hev-socks5-tunnel, packets to SOCKS5 connections | `android/hev-socks5-tunnel`, built by the NDK | Written; JNI compiled against `com.aropl.vpn.Tun2Socks` |
+| Local SOCKS5 listener the tunnel library dials | `transport::socks5` | Written (52 tests) |
+| Interface ↔ service channel (`tunnel.want` / `tunnel.state`) | `core::control` | Ported (5 tests) |
 | JNI bridge (init, start, stop, state, MTU, per-app list) | `crates/aropl-android` | Written |
 | Slint UI: home (state, server, speed), servers (list, ping), settings (every switch) | `crates/aropl-ui` | Written, type-checked |
 | Android TV / remote control focus | `app.slint` | Written (Leanback launcher only; focus order unverified) |
@@ -109,15 +112,24 @@ still a claim about Mozilla's documented protocol, not an observed one —
 with one exception, recorded above: an HTTP/2 session and CONNECT against a
 real edge, refused only for the missing JWT.
 
+The local listener exists now (`transport::socks5`, 52 tests): it speaks
+SOCKS5 with user/pass, hands each CONNECT to the engine, and splits each
+tunnel into a reader and a writer so one thread pumps each direction. hev's
+C library turns the VPN's packets into those connections and is built from
+source with the NDK, its JNI entry points compiled against our own class —
+the released binaries bind to `hev.htproxy.TProxyService` and could not have
+worked. The interface and the service talk through two files
+(`aropl-core::control`), because they are two libraries in one process and
+sharing memory across that boundary is not possible.
+
 The parts that remain are the ones the original spends its hardest code on:
-the Firefox ClientHello profile, the HTTP/3 tunnel, WARP, and the local
-SOCKS5 listener that carries the app's traffic into a tunnel. The traits they
+the Firefox ClientHello profile, the HTTP/3 tunnel, and WARP. The traits they
 plug into — `resolver::TlsTransport` and `aropl_ui::Tunnel` — are already
 there, so each is a module rather than a redesign.
 
 What the released APK can and cannot do: it installs, opens the interface,
-reads and writes its settings, loads the server list, and creates the Android
-VpnService interface that the Rust core configures. It **cannot carry
-traffic**, because the engine is not yet wired to the interface
-(`App::new` is still given `UnavailableTunnel`) and there is no local
-listener — the release notes say this too.
+reads and writes its settings, loads the server list, and **carries traffic**
+through the VpnService interface hev-socks5-tunnel fills. What it cannot do
+yet is reach Mozilla without an account: the tunnel opens and the CONNECT is
+sent, but the pass needs an account sign-in that is written and untested
+against the live service. So the path is complete and the credential is not.
