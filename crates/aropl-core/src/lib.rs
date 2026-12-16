@@ -14,6 +14,7 @@ pub mod resolver;
 pub mod routing;
 pub mod serverlist;
 pub mod state;
+pub mod transport;
 pub mod tun;
 
 pub use config::{Config, Loaded};
