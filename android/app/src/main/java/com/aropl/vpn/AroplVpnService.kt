@@ -145,7 +145,7 @@ class AroplVpnService : VpnService() {
         val notification: Notification = Notification.Builder(this, CHANNEL)
             .setContentTitle("AROPL VPN")
             .setContentText("The tunnel is on")
-            .setSmallIcon(android.R.drawable.stat_sys_vpn_ic)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(open)
             .setOngoing(true)
             .build()
