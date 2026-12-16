@@ -28,6 +28,26 @@ android {
 
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 
+    externalNativeBuild {
+        ndkBuild {
+            path = file("../hev-socks5-tunnel/Android.mk")
+        }
+    }
+
+    defaultConfig {
+        externalNativeBuild {
+            ndkBuild {
+                targets += "hev-socks5-tunnel"
+                // Its version, which it would otherwise ask Git for.
+                arguments += listOf("REV_ID=2.21.0", "APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true")
+                // The JNI entry points are compiled with the class they bind
+                // to, which is why this is built here rather than copied from
+                // a release: hev's binaries point at its own class name.
+                cFlags += listOf("-O3", "-DPKGNAME=com/aropl/vpn", "-DCLSNAME=Tun2Socks")
+            }
+        }
+    }
+
     // One APK per ABI for size, plus one carrying all three for anyone who
     // does not know which phone they have.
     splits {
