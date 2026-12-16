@@ -2,6 +2,7 @@
 //! settings file, the connection state machine, and the server list.
 
 use aropl_core::config::{self, Config};
+use aropl_core::control;
 use aropl_core::serverlist::{self, Choice, Country, Preference};
 use aropl_core::state::{Connection, Event, State};
 use std::cell::RefCell;
@@ -26,6 +27,10 @@ pub trait Tunnel {
     fn speed(&self) -> String {
         "—".to_string()
     }
+
+    /// Down to the concrete tunnel, so the window can ask the Android
+    /// service's report from it.
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 /// The tunnel used until the transport crate is linked in: it fails with a
@@ -38,6 +43,46 @@ impl Tunnel for UnavailableTunnel {
     }
 
     fn stop(&mut self) {}
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// On Android the VPN interface belongs to a service, so the interface cannot
+/// open the tunnel itself: it asks for it in a file the service reads, and
+/// reads the service's answer back.
+pub struct ServiceTunnel {
+    dir: std::path::PathBuf,
+}
+
+impl ServiceTunnel {
+    pub fn new(dir: std::path::PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Where the service says the tunnel is, or `Off` when it has not said.
+    pub fn service_state(&self) -> control::State {
+        control::state(&self.dir).unwrap_or(control::State::Off)
+    }
+}
+
+impl Tunnel for ServiceTunnel {
+    fn start(&mut self, _cfg: &Config) -> Result<String, String> {
+        control::set_want(&self.dir, true)
+            .map_err(|e| format!("asking the VPN service to start: {e}"))?;
+        // Not connected yet: the service establishes the interface, and the
+        // window shows `starting` until its report says otherwise.
+        Ok(String::new())
+    }
+
+    fn stop(&mut self) {
+        let _ = control::set_want(&self.dir, false);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 /// The measured delay of every country, in milliseconds, by country code.
@@ -110,17 +155,68 @@ impl App {
         match state {
             State::Connecting => {
                 let cfg = core.cfg.clone();
-                let result = core.tunnel.start(&cfg);
-                let state = match result {
-                    Ok(endpoint) => Event::Connected { endpoint },
-                    Err(reason) => Event::Failed { reason },
-                };
-                core.connection.apply(state, Instant::now());
+                match core.tunnel.start(&cfg) {
+                    // An empty endpoint is the Android service: it has the
+                    // request and is bringing the interface up. The window
+                    // stays on `connecting` until its report moves it, which
+                    // the timer is watching for.
+                    Ok(endpoint) if endpoint.is_empty() => {}
+                    Ok(endpoint) => {
+                        core.connection
+                            .apply(Event::Connected { endpoint }, Instant::now());
+                    }
+                    Err(reason) => {
+                        core.connection.apply(Event::Failed { reason }, Instant::now());
+                    }
+                }
             }
             _ => core.tunnel.stop(),
         }
         drop(core);
         self.refresh();
+    }
+
+    /// Follow the service's report: what the platform did with the request
+    /// the interface left it. Called on a timer while the window is open.
+    pub fn follow_service(&self) {
+        let mut core = self.core.borrow_mut();
+        let Some(tunnel) = core.tunnel.as_any().downcast_ref::<ServiceTunnel>() else {
+            return;
+        };
+        let event = match tunnel.service_state() {
+            control::State::Off => {
+                if core.connection.is_on() || core.connection.pending() {
+                    Some(Event::Disconnect)
+                } else {
+                    None
+                }
+            }
+            control::State::Starting => None,
+            control::State::On => {
+                if core.connection.is_on() {
+                    None
+                } else {
+                    Some(Event::Connected {
+                        endpoint: String::new(),
+                    })
+                }
+            }
+            control::State::Failed(reason) => {
+                if core.connection.last_error() == reason {
+                    None
+                } else {
+                    Some(Event::Failed { reason })
+                }
+            }
+        };
+        match event {
+            Some(e) => {
+                core.connection.apply(e, Instant::now());
+                drop(core);
+                self.refresh();
+            }
+            None => {}
+        }
     }
 
     fn save(&self) {
@@ -534,11 +630,28 @@ pub fn android_main(app: slint::android::AndroidApp) {
         return;
     }
     let dir = aropl_core::config::default_data_dir();
-    match App::new(dir, Box::new(UnavailableTunnel)) {
-        Ok(_app) => {
+    match App::new(dir.clone(), Box::new(ServiceTunnel::new(dir))) {
+        Ok(app) => {
+            // The service establishes the interface on its own thread, so the
+            // window has to ask it where it got to; a third of a second keeps
+            // the switch responsive without waking the phone needlessly.
+            let timer = slint::Timer::default();
+            {
+                let weak = Rc::downgrade(&app);
+                timer.start(
+                    slint::TimerMode::Repeated,
+                    Duration::from_millis(330),
+                    move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.follow_service();
+                        }
+                    },
+                );
+            }
             if let Err(e) = slint::run_event_loop() {
                 eprintln!("AROPL VPN: the interface stopped: {e}");
             }
+            timer.stop();
         }
         Err(e) => eprintln!("AROPL VPN: {e}"),
     }

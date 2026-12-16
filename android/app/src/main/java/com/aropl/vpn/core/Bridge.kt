@@ -10,6 +10,8 @@ object Bridge {
     }
 
     external fun nativeInit(dataDir: String, mtu: Int, excluded: String): String
+    external fun nativeOpenTunnel(): String
+    external fun nativeCloseTunnel()
     external fun nativeStart(): Int
     external fun nativeStop()
     external fun nativeIsOn(): Int

@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod accounts_manager;
 pub mod config;
+pub mod control;
 pub mod duration;
 pub mod evasion;
 pub mod guardian;

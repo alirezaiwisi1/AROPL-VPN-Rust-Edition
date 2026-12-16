@@ -41,6 +41,17 @@ pub fn fake_net() -> (Ipv4Addr, Ipv4Addr) {
     (FAKE_NETWORK, FAKE_NETMASK)
 }
 
+/// The `n`-th slice of the fake range, as hev-socks5-tunnel's `mapdns`
+/// wants it: each tunnel gets its own eighth of the /15, so two tunnels on
+/// the phone cannot hand out the same name an address and read each other's
+/// replies. `n` past seven wraps, like the original.
+pub fn fake_slice(n: u32) -> (Ipv4Addr, Ipv4Addr) {
+    // Parenthesised: Rust shifts after `+`, unlike Go, where the original's
+    // `base+n%8<<14` means `base + ((n%8) << 14)`.
+    let base = u32::from(FAKE_NETWORK) + ((n % 8) << 14);
+    (Ipv4Addr::from(base), Ipv4Addr::new(255, 255, 192, 0))
+}
+
 /// A fake address for `index` inside the range: what the interface answers a
 /// name with before the real connection is made.
 pub fn fake_address(index: u32) -> Option<Ipv4Addr> {
@@ -203,6 +214,32 @@ mod tests {
         assert_eq!(cfg.mtu, DEFAULT_MTU);
         assert!(cfg.route_v4 && cfg.route_v6);
         assert_eq!(cfg.excluded_packages, vec!["com.example".to_string()]);
+    }
+
+    #[test]
+    fn fake_slices_are_distinct_and_eighths() {
+        // The original adds n%8 << 14 to the base: eight /18s across the /15.
+        let (n0, mask0) = fake_slice(0);
+        assert_eq!(n0, Ipv4Addr::new(198, 18, 0, 0));
+        assert_eq!(mask0, Ipv4Addr::new(255, 255, 192, 0));
+
+        let (n1, _) = fake_slice(1);
+        assert_eq!(n1, Ipv4Addr::new(198, 18, 64, 0));
+
+        // Each slice is a /18 inside the /15 the core treats as fake.
+        for n in 0..8u32 {
+            let (net, mask) = fake_slice(n);
+            assert!(is_fake(IpAddr::V4(net)), "slice {n} starts outside the range");
+            let n1 = u32::from(net);
+            assert_eq!(
+                IpAddr::V4(Ipv4Addr::from(n1 + !u32::from(mask))),
+                IpAddr::V4(Ipv4Addr::from(n1 | !u32::from(mask)))
+            );
+            assert!(is_fake(IpAddr::V4(Ipv4Addr::from(n1 | !u32::from(mask)))));
+        }
+
+        // Past seven it wraps, as the original's modulo does.
+        assert_eq!(fake_slice(8), fake_slice(0));
     }
 
     #[test]

@@ -12,4 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 aropl-core = { workspace = true }
+aropl-transport = { workspace = true }
 serde_json = { workspace = true }
+ring = "0.17"

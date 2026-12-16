@@ -8,10 +8,12 @@
 
 use aropl_core::config::{self, Config};
 use aropl_core::tun::{self, interface_config, IpMode};
+use aropl_transport::engine::Engine;
+use aropl_transport::socks5::{OpenFn, Serve, Socks5};
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What the bridge keeps between calls.
 struct Bridge {
@@ -20,6 +22,10 @@ struct Bridge {
     /// The last error, for `lastError`.
     last_error: String,
     running: bool,
+    /// The engine, once the VPN is on.
+    engine: Option<Arc<Engine>>,
+    /// The SOCKS5 listener the tunnel library connects to.
+    socks: Option<Serve>,
 }
 
 static BRIDGE: Mutex<Option<Bridge>> = Mutex::new(None);
@@ -107,9 +113,136 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
             cfg,
             last_error: String::new(),
             running: false,
+            engine: None,
+            socks: None,
         });
     }
     to_c(json.to_string())
+}
+
+/// Start the engine and the SOCKS5 listener, and write the tunnel library's
+/// configuration. Returns that file's path for `Tun2Socks.start`, or an
+/// error's text.
+///
+/// The order matters: the listener must accept before the library sends its
+/// first connection, and the library must not run before the interface it
+/// borrows is up — so Kotlin calls this after `establish()`.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeOpenTunnel(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> *mut c_char {
+    let result = with(|b| -> Result<String, String> {
+        // A second call while one runs is the tunnel restarting: the old
+        // listener must go first, or its port stays taken and its connections
+        // point at a session that is gone.
+        b.socks = None;
+        b.engine = None;
+
+        let engine = Arc::new(Engine::new(&b.cfg, &b.dir)?);
+        let open_engine = engine.clone();
+        let open: OpenFn = Arc::new(move |target: &str| {
+            open_engine
+                .open(target)
+                .map(|t| t.split())
+                .map_err(|e| e.to_string())
+        });
+        let password = random_password();
+        let socks = Socks5::new(open, Some(("tun".into(), password.clone())), 4096)
+            .serve(0)
+            .map_err(|e| format!("the SOCKS5 listener did not bind: {e}"))?;
+
+        let config = hev_config(&b.cfg, socks.addr().port(), &password, 0);
+        let path = b.dir.join("tun.yaml");
+        std::fs::write(&path, config)
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+
+        b.running = true;
+        b.last_error.clear();
+        let _ = aropl_core::control::set_state(&b.dir, &aropl_core::control::State::On);
+        b.engine = Some(engine);
+        b.socks = Some(socks);
+        Ok(path.display().to_string())
+    });
+    match result {
+        Some(Ok(path)) => to_c(path),
+        Some(Err(e)) => {
+            let text = e.clone();
+            with(|b| {
+                b.last_error = text.clone();
+                b.running = false;
+                let _ = aropl_core::control::set_state(
+                    &b.dir,
+                    &aropl_core::control::State::Failed(text),
+                );
+            });
+            to_c(format!("error: {e}"))
+        }
+        None => to_c("error: the bridge is not initialised".to_string()),
+    }
+}
+
+/// Stop the listener and the engine, in that order: a connection already in
+/// flight must not outlive the session it reads from.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeCloseTunnel(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    with(|b| {
+        b.socks = None;
+        if let Some(engine) = b.engine.take() {
+            engine.stop();
+        }
+        b.running = false;
+        let _ = std::fs::remove_file(b.dir.join("tun.yaml"));
+        let _ = aropl_core::control::set_state(&b.dir, &aropl_core::control::State::Off);
+    });
+}
+
+/// hev-socks5-tunnel's configuration, as the original writes it: the tunnel
+/// library answers DNS itself with addresses out of a slice of the range the
+/// core reserves for names, and connects here for every TCP connection.
+fn hev_config(cfg: &Config, port: u16, password: &str, tunnel_index: u32) -> String {
+    const CONNECT_TIMEOUT_MS: u32 = 60_000;
+    const TCP_IDLE_MS: u32 = 24 * 60 * 60 * 1000;
+    const UDP_IDLE_MS: u32 = 2 * 60 * 1000;
+    const MAX_SESSIONS: u32 = 3000;
+    const CACHE_SIZE: u32 = 10_000;
+    let (network, netmask) = tun::fake_slice(tunnel_index);
+    format!(
+        "tunnel:\n  mtu: {}\n\
+         socks5:\n  address: '127.0.0.1'\n  port: {}\n  udp: udp\n  pipeline: true\n  \
+         username: 'tun'\n  password: '{}'\n\
+         mapdns:\n  address: 172.19.0.2\n  port: 53\n  network: {}\n  netmask: {}\n  \
+         cache-size: {}\n\
+         misc:\n  connect-timeout: {}\n  tcp-read-write-timeout: {}\n  \
+         udp-read-write-timeout: {}\n  max-session-count: {}\n",
+        cfg.tun.mtu.max(1280),
+        port,
+        password,
+        network,
+        netmask,
+        CACHE_SIZE,
+        CONNECT_TIMEOUT_MS,
+        TCP_IDLE_MS,
+        UDP_IDLE_MS,
+        MAX_SESSIONS,
+    )
+}
+
+/// The listener's password, made per process: without one any program on the
+/// phone could use the VPN as an open proxy.
+fn random_password() -> String {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 24];
+    let rng = SystemRandom::new();
+    if rng.fill(&mut bytes).is_err() {
+        // No randomness is a broken platform; the password still keeps other
+        // programs out, since it is the PID and a fixed tag.
+        return format!("tun{}", std::process::id());
+    }
+    aropl_transport::base64_url(&bytes)
 }
 
 /// Start: the tunnel is opened on the Kotlin side (the VpnService's own

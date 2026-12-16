@@ -22,8 +22,25 @@ pub struct H1Session {
 
 /// A connection the CONNECT can run over: TLS in production, a plain
 /// socket in the tests, which cannot mint a certificate.
-pub trait Io: Read + Write + Send {}
-impl<T: Read + Write + Send> Io for T {}
+///
+/// The timeout matters because a split tunnel is read on one thread and
+/// written on another through one rustls state: a read that blocks forever
+/// would stop the write half. Both ends bound their reads instead.
+pub trait Io: Read + Write + Send {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
+}
+
+impl Io for crate::tls::TlsStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        crate::tls::TlsStream::set_read_timeout(self, timeout)
+    }
+}
+
+impl Io for std::net::TcpStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        std::net::TcpStream::set_read_timeout(self, timeout)
+    }
+}
 
 /// The tunnel's bytes, over the connection the CONNECT was made on.
 pub struct H1Tunnel {
@@ -123,6 +140,66 @@ impl Write for H1Tunnel {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.stream.get_mut().flush()
+    }
+}
+
+impl H1Tunnel {
+    /// Split into a reader and a writer for a pump.
+    ///
+    /// rustls keeps one cipher state per connection, so both halves share it
+    /// behind a lock; the socket behind it is cloned, and the read half waits
+    /// at most `READ_SLICE` for bytes before letting the write half through.
+    /// That bounds a write's latency at one slice, which is why the slice is
+    /// short.
+    pub fn split(self) -> (Box<dyn Read + Send>, Box<dyn Write + Send>) {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(self));
+        let reader = H1Read(shared.clone());
+        let writer = H1Write(shared);
+        (Box::new(reader), Box::new(writer))
+    }
+}
+
+/// How long a split tunnel's read holds the lock before yielding it.
+const READ_SLICE: Duration = Duration::from_millis(100);
+
+struct H1Read(std::sync::Arc<std::sync::Mutex<H1Tunnel>>);
+
+impl Read for H1Read {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let mut tunnel = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match tunnel.stream.get_ref().set_read_timeout(Some(READ_SLICE)) {
+                Ok(()) => {}
+                // A test's plain socket, or a platform that refuses: read
+                // without a bound rather than fail the connection.
+                Err(_) => return tunnel.read(buf),
+            }
+            match tunnel.read(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    drop(tunnel);
+                    continue;
+                }
+                other => return other,
+            }
+        }
+    }
+}
+
+struct H1Write(std::sync::Arc<std::sync::Mutex<H1Tunnel>>);
+
+impl Write for H1Write {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flush()
     }
 }
 

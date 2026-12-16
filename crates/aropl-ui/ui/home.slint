@@ -1,5 +1,6 @@
 import { Palette } from "theme.slint";
-// The main page: the switch, the state, and what the tunnel is doing.
+
+// The main page: the switch, the state, and where the traffic goes.
 export component HomePage inherits Rectangle {
     in property <bool> connected;
     in property <bool> pending;
@@ -12,90 +13,151 @@ export component HomePage inherits Rectangle {
     background: Palette.bg;
 
     VerticalLayout {
-        padding: 24px;
-        spacing: 20px;
-        alignment: center;
+        padding: Palette.pad;
+        spacing: 16px;
 
-        Text {
-            text: "AROPL VPN";
-            color: Palette.text-dim;
-            font-size: 15px;
-            horizontal-alignment: center;
-            letter-spacing: 3px;
+        // The wordmark.
+        Rectangle {
+            height: 44px;
+            border-radius: Palette.radius-sm;
+            background: transparent;
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "AROPL VPN";
+                    color: Palette.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    letter-spacing: 4px;
+                    horizontal-alignment: center;
+                }
+            }
         }
 
-        // The switch: a circle that changes colour with the state.
+        // The switch: two rings around a disc, so the state reads at a glance
+        // and the disc's own colour carries it.
         Rectangle {
-            width: 180px;
-            height: 180px;
-            border-radius: 90px;
-            background: root.connected ? Palette.accent : root.pending ? Palette.accent-dim : Palette.surface-alt;
-            border-width: 3px;
-            border-color: root.connected ? Palette.ok : Palette.border;
+            height: 260px;
+            border-radius: Palette.radius;
+            background: Palette.surface;
 
+            // The outer ring, dimming when off.
+            Rectangle {
+                width: 216px;
+                height: 216px;
+                border-radius: 108px;
+                background: transparent;
+                border-width: 2px;
+                border-color: root.connected ? Palette.accent : Palette.border;
+                opacity: root.connected ? 0.35 : 0.6;
+                animate border-color { duration: 220ms; }
+            }
+
+            // The inner ring.
+            Rectangle {
+                width: 184px;
+                height: 184px;
+                border-radius: 92px;
+                background: transparent;
+                border-width: 2px;
+                border-color: root.connected ? Palette.accent : Palette.border;
+                opacity: root.connected ? 0.6 : 0.3;
+                animate border-color { duration: 220ms; }
+            }
+
+            // The disc: the button.
+            Rectangle {
+                width: 148px;
+                height: 148px;
+                border-radius: 74px;
+                background: root.connected ? Palette.accent
+                    : root.pending ? Palette.accent-dim
+                    : Palette.surface-hi;
+                animate background { duration: 220ms; }
+
+                Text {
+                    text: root.pending ? "•••" : root.connected ? "ON" : "OFF";
+                    color: root.connected || root.pending ? Palette.on-accent : Palette.text;
+                    font-size: 32px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                TouchArea {
+                    clicked => { root.toggle(); }
+                }
+            }
+        }
+
+        // The state and its reason.
+        VerticalLayout {
+            spacing: 4px;
             Text {
-                text: root.pending ? "…" : root.connected ? "ON" : "OFF";
-                color: root.connected ? Palette.on-accent : Palette.text;
-                font-size: 34px;
-                font-weight: 700;
+                text: root.state-text;
+                color: Palette.text;
+                font-size: 21px;
+                font-weight: 600;
                 horizontal-alignment: center;
-                vertical-alignment: center;
             }
-
-            TouchArea {
-                clicked => { root.toggle(); }
+            Text {
+                text: root.detail;
+                color: Palette.text-dim;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                visible: root.detail != "";
             }
         }
 
-        Text {
-            text: root.state-text;
-            color: Palette.text;
-            font-size: 20px;
-            horizontal-alignment: center;
-        }
-
-        Text {
-            text: root.detail;
-            color: Palette.text-dim;
-            font-size: 13px;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
-
+        // Where the traffic goes, and how fast.
         Rectangle {
-            height: 1px;
-            background: Palette.border;
-        }
+            height: 72px;
+            border-radius: Palette.radius;
+            background: Palette.surface;
 
-        HorizontalLayout {
-            spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "Server";
-                    color: Palette.text-dim;
-                    font-size: 12px;
+            HorizontalLayout {
+                padding-left: Palette.pad;
+                padding-right: Palette.pad;
+                spacing: 16px;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: "LOCATION";
+                        color: Palette.text-dim;
+                        font-size: 10px;
+                        letter-spacing: 1px;
+                    }
+                    Text {
+                        text: root.server-name;
+                        color: Palette.text;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                    }
                 }
-                Text {
-                    text: root.server-name;
-                    color: Palette.text;
-                    font-size: 15px;
-                    wrap: word-wrap;
+
+                Rectangle {
+                    width: 1px;
+                    background: Palette.border;
                 }
-            }
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: "Speed";
-                    color: Palette.text-dim;
-                    font-size: 12px;
-                    horizontal-alignment: right;
-                }
-                Text {
-                    text: root.speed;
-                    color: Palette.text;
-                    font-size: 15px;
-                    horizontal-alignment: right;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: "SPEED";
+                        color: Palette.text-dim;
+                        font-size: 10px;
+                        letter-spacing: 1px;
+                    }
+                    Text {
+                        text: root.speed;
+                        color: Palette.text;
+                        font-size: 15px;
+                    }
                 }
             }
         }

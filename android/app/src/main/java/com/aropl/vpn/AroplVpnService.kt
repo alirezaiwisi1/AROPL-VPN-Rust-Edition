@@ -1,15 +1,24 @@
 package com.aropl.vpn
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.aropl.vpn.core.Bridge
 import org.json.JSONObject
+import java.io.File
 
 /**
  * The platform requires a Service to own the VPN interface, so this is one:
- * it applies the interface configuration the Rust core produces and hands
- * the file descriptor back. It holds no policy of its own.
+ * it applies the interface configuration the Rust core produces, hands the
+ * file descriptor to the tunnel library, and reports where it got to in
+ * `tunnel.state` for the interface to read.
+ *
+ * Android 14 ends a service that neither went to the foreground nor stopped,
+ * so the tunnel runs with a notification the user can tap to come back.
  */
 class AroplVpnService : VpnService() {
 
@@ -17,7 +26,10 @@ class AroplVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startTunnel(intent.getStringExtra(EXTRA_CONFIG))
+            ACTION_START -> {
+                goForeground()
+                startTunnel(intent.getStringExtra(EXTRA_CONFIG))
+            }
             ACTION_STOP -> stopTunnel()
         }
         return START_STICKY
@@ -28,6 +40,7 @@ class AroplVpnService : VpnService() {
         if (configJson == null) return
         val config = JSONObject(configJson)
         if (config.has("error")) {
+            report("error: " + config.optString("error", "the settings did not load"))
             stopSelf()
             return
         }
@@ -53,14 +66,41 @@ class AroplVpnService : VpnService() {
         }
 
         tun?.close()
-        tun = builder.establish()
-        Bridge.nativeStart()
+        val established = builder.establish()
+        if (established == null) {
+            // The platform refused the interface (another VPN holds it, or
+            // the permission was withdrawn).
+            report("error: the platform refused the VPN interface")
+            Bridge.nativeCloseTunnel()
+            stopSelf()
+            return
+        }
+        // The order matters: the core's listener and the tunnel library's
+        // configuration exist before the library starts, or its first
+        // connection has nowhere to go.
+        val configPath = Bridge.nativeOpenTunnel()
+        if (configPath.startsWith("error")) {
+            report(configPath)
+            established.close()
+            stopSelf()
+            return
+        }
+        try {
+            Tun2Socks.start(configPath, established)
+            tun = established
+            report("on")
+        } catch (e: Throwable) {
+            report("error: the tunnel library did not start: " + (e.message ?: "unknown"))
+            stopSelf()
+        }
     }
 
     private fun stopTunnel() {
-        tun?.close()
+        Tun2Socks.stop()
+        Bridge.nativeCloseTunnel()
         tun = null
-        Bridge.nativeStop()
+        report("off")
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -70,14 +110,53 @@ class AroplVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        tun?.close()
+        Tun2Socks.stop()
+        Bridge.nativeCloseTunnel()
         tun = null
         super.onDestroy()
+    }
+
+    /** What the interface reads to know where the tunnel got to. */
+    private fun report(state: String) {
+        try {
+            File(filesDir, MainActivity.STATE_FILE).writeText("$state\n")
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * A VPN that outlives the window is a foreground service on Android 14,
+     * and a foreground service without a notification is a crash.
+     */
+    private fun goForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "AROPL VPN", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "The tunnel is on"
+                setShowBadge(false)
+            }
+        )
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification: Notification = Notification.Builder(this, CHANNEL)
+            .setContentTitle("AROPL VPN")
+            .setContentText("The tunnel is on")
+            .setSmallIcon(android.R.drawable.stat_sys_vpn_ic)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIFICATION_ID, notification)
     }
 
     companion object {
         const val ACTION_START = "com.aropl.vpn.START"
         const val ACTION_STOP = "com.aropl.vpn.STOP"
         const val EXTRA_CONFIG = "config"
+        private const val CHANNEL = "aropl-vpn"
+        private const val NOTIFICATION_ID = 1
     }
 }

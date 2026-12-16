@@ -16,12 +16,19 @@ pub mod h1tunnel;
 pub mod h2tunnel;
 pub mod http;
 pub mod runtime;
+pub mod socks5;
 pub mod tls;
 
 pub use error::Error;
 pub use hawk::{hawk_credentials, hawk_header};
 pub use http::{Body, Request, Response};
 pub use tls::{connect, tunnel_io, TlsStream};
+
+/// A URL-safe base64 without padding, for the listener's password.
+pub fn base64_url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
 
 /// The Firefox release whose hello and User-Agent this build presents.
 pub const FIREFOX_MAJOR: u32 = 158;

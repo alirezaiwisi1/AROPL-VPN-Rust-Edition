@@ -61,17 +61,26 @@ jobs:
           test -d "$ANDROID_NDK_HOME"
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
+      - name: Fetch hev-socks5-tunnel, the library that turns packets into SOCKS5
+        run: |
+          set -euo pipefail
+          base=https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0
+          mkdir -p android/app/src/main/jniLibs
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            dir=android/app/src/main/jniLibs/$abi
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/libhev-socks5-tunnel.so" \
+              "$base/hev-socks5-tunnel-android-$abi"
+          done
+          file android/app/src/main/jniLibs/*/libhev-socks5-tunnel.so
       - name: Build the Rust libraries for every ABI
         run: |
           set -euo pipefail
-          # Slint's Android backend links Skia, and Skia's build fixes the
-          # 32-bit ARM toolchain at API 21, which collides with our API 26
-          # headers. The 32-bit ABI comes back when that is settled; until
-          # then the APK covers 64-bit phones and emulators.
-          for abi in arm64-v8a x86_64; do
+          for abi in arm64-v8a armeabi-v7a x86_64; do
             case "$abi" in
-              arm64-v8a) target=aarch64-linux-android ;;
-              x86_64)    target=x86_64-linux-android ;;
+              arm64-v8a)   target=aarch64-linux-android ;;
+              armeabi-v7a) target=armv7-linux-androideabi ;;
+              x86_64)      target=x86_64-linux-android ;;
             esac
             cargo ndk -t "$target" -o android/app/src/main/jniLibs \
               build --release -p aropl-ui -p aropl-android --features aropl-ui/android-backend
@@ -84,12 +93,13 @@ jobs:
       - name: Assemble the APK
         working-directory: android
         run: gradle --no-daemon assembleRelease
-      - name: Verify the APK is signed
+      - name: Verify every APK is signed
         run: |
           set -euo pipefail
-          apk=$(ls android/app/build/outputs/apk/release/*.apk)
-          echo "apk: $apk"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            echo "apk: $apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: aropl-vpn-rust-edition-apk
@@ -108,16 +118,29 @@ jobs:
         with:
           name: aropl-vpn-rust-edition-apk
           path: apk
-      - name: Name the file and compute its hash
+      - name: Name the files and compute their hashes
         id: apk
         run: |
           set -euo pipefail
-          src=$(ls apk/*.apk)
-          out="AROPL-VPN-Rust-Edition-${GITHUB_SHA::7}.apk"
-          cp "$src" "$out"
-          echo "file=$out" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(sha256sum "$out" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "size=$(stat -c%s "$out")" >> "$GITHUB_OUTPUT"
+          # Gradle writes one APK per ABI plus the universal one, named by the
+          # ABI it carries. Each keeps its ABI in the published name.
+          short="${GITHUB_SHA::7}"
+          for src in apk/*.apk; do
+            base=$(basename "$src" .apk)
+            case "$base" in
+              *arm64-v8a*)   abi=arm64-v8a ;;
+              *armeabi-v7a*) abi=armeabi-v7a ;;
+              *x86_64*)      abi=x86_64 ;;
+              *universal*)   abi=universal ;;
+              *)             abi=universal ;;
+            esac
+            out="AROPL-VPN-Rust-Edition-$short-$abi.apk"
+            cp "$src" "$out"
+            echo "$out" >> files.txt
+            echo "$(sha256sum "$out" | cut -d' ' -f1)  $out" >> sums.txt
+          done
+          cat sums.txt
+          { echo "files<<EOF"; cat files.txt; echo EOF; } >> "$GITHUB_OUTPUT"
       - name: Publish a release for this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,18 +154,22 @@ jobs:
           cat > notes.md <<EOF
           Android build of commit ${GITHUB_SHA}.
 
-          - \`${{ steps.apk.outputs.file }}\` (${{ steps.apk.outputs.size }} bytes)
-          - SHA-256: \`${{ steps.apk.outputs.sha256 }}\`
+          \`\`\`
+          $(cat sums.txt)
+          \`\`\`
 
-          arm64-v8a and x86_64, minSdk 26, targetSdk 34. Signed with the project's
-          shared key, so it installs over earlier builds from this repository.
+          **Which file to install:** \`arm64-v8a\` for any phone from the last
+          few years, \`armeabi-v7a\` for an older 32-bit phone, and
+          \`universal\` if you are not sure — it carries all of them and is
+          larger. minSdk 26, targetSdk 34. Signed with the project's shared
+          key, so it installs over earlier builds from this repository.
 
-          The tunnelling transport is not finished: the app uses the Android
-          VpnService interface the Rust core configures, but the HTTP/2,
-          HTTP/3 and WARP tunnels are still being ported. See
-          \`docs/FEATURE-MATRIX.md\` for what does and does not work.
+          The app carries traffic through the VpnService interface the Rust
+          core configures: hev-socks5-tunnel turns packets into SOCKS5
+          connections that the core tunnels to Mozilla. What is still being
+          ported is listed in \`docs/FEATURE-MATRIX.md\`.
           EOF
-          gh release create "$tag" "${{ steps.apk.outputs.file }}" \
+          gh release create "$tag" $(cat files.txt) \
             --repo "$GITHUB_REPOSITORY" \
             --title "AROPL VPN Rust Edition ${tag}" \
             --notes-file notes.md \

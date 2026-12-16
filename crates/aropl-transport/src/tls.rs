@@ -30,6 +30,15 @@ impl TlsStream {
     pub fn peer_certificates(&self) -> usize {
         self.inner.conn.peer_certificates().map_or(0, |c| c.len())
     }
+
+    /// How long a read waits for bytes before giving up with `WouldBlock`.
+    ///
+    /// A tunnel read and written by two threads must not hold its lock while
+    /// it blocks, so it bounds each read: a `WouldBlock` lets the other side
+    /// through. `None` restores an unbounded wait.
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.inner.sock.set_read_timeout(timeout)
+    }
 }
 
 impl Read for TlsStream {

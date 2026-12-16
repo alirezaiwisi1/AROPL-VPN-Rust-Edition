@@ -63,6 +63,24 @@ pub enum Tunnel {
     H1(crate::h1tunnel::H1Tunnel),
 }
 
+impl Tunnel {
+    /// Split into a reader and a writer, for the SOCKS5 listener's pump.
+    pub fn split(self) -> crate::socks5::Halves {
+        match self {
+            // The HTTP/2 tunnel is channels in front of a task, so its two
+            // ends are already independent.
+            Tunnel::H2(t) => {
+                let (reader, writer) = t.split();
+                crate::socks5::Halves { reader, writer }
+            }
+            Tunnel::H1(t) => {
+                let (reader, writer) = t.split();
+                crate::socks5::Halves { reader, writer }
+            }
+        }
+    }
+}
+
 impl std::io::Read for Tunnel {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {

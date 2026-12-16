@@ -24,6 +24,13 @@ slint = { version = "1.13", default-features = false, features = ["compat-1-2", 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "1.13", default-features = false, features = ["compat-1-2", "renderer-software", "backend-winit", "std", "image-default-formats"] }
 
+# Slint finds fonts through fontconfig, whose headers a slim Linux box may not
+# have. Its dlopen mode loads the library at runtime instead, which needs no
+# headers; cargo only unifies this feature through a direct dependency, so it
+# is named here rather than pulled in for its API.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+
 # The generated code embeds the widgets' icons and decodes them; the facade
 # has no feature for that, so it is turned on here directly.
 i-slint-core = { version = "1.19", features = ["image-decoders"] }

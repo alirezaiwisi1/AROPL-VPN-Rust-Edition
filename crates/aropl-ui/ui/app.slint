@@ -103,23 +103,41 @@ export component AppWindow inherits Window {
             verbose-toggled(v) => { root.verbose-toggled(v); }
         }
 
-        // The tab bar.
+        // The tab bar: a floating pill, so nothing in the app has a square
+        // corner.
         Rectangle {
-            height: 64px;
-            background: Palette.surface;
+            height: 76px;
+            background: transparent;
 
-            HorizontalLayout {
-                for label[idx] in ["Home", "Servers", "Settings"] : Rectangle {
-                    background: root.tab == idx ? Palette.surface-alt : transparent;
-                    Text {
-                        text: label;
-                        color: root.tab == idx ? Palette.accent : Palette.text-dim;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        clicked => { root.tab = idx; }
+            Rectangle {
+                width: parent.width - 2 * Palette.gap;
+                height: 56px;
+                border-radius: 28px;
+                background: Palette.surface;
+                border-width: 1px;
+                border-color: Palette.border;
+
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+
+                    for label[idx] in ["Home", "Servers", "Settings"] : Rectangle {
+                        border-radius: 22px;
+                        background: root.tab == idx ? Palette.surface-hi : transparent;
+                        animate background { duration: 140ms; }
+
+                        Text {
+                            text: label;
+                            color: root.tab == idx ? Palette.accent : Palette.text-dim;
+                            font-size: 13px;
+                            font-weight: root.tab == idx ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        TouchArea {
+                            clicked => { root.tab = idx; }
+                        }
                     }
                 }
             }

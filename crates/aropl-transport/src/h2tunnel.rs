@@ -225,6 +225,74 @@ impl Tunnel {
     pub fn session_alive(&self) -> bool {
         Arc::strong_count(&self._session) > 1
     }
+
+    /// Split into a reader and a writer: the two ends are channels in front of
+    /// the same task, so neither blocks the other.
+    pub fn split(self) -> (Box<dyn Read + Send>, Box<dyn Write + Send>) {
+        struct Reader {
+            rx: mpsc::Receiver<Vec<u8>>,
+            pending: Vec<u8>,
+            _session: Arc<Lifetime>,
+        }
+        impl Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if buf.is_empty() {
+                    return Ok(0);
+                }
+                if self.pending.is_empty() {
+                    loop {
+                        match self.rx.blocking_recv() {
+                            Some(chunk) if chunk.is_empty() => continue,
+                            Some(chunk) => {
+                                self.pending = chunk;
+                                break;
+                            }
+                            None => return Ok(0),
+                        }
+                    }
+                }
+                let n = self.pending.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.pending[..n]);
+                self.pending.drain(..n);
+                Ok(n)
+            }
+        }
+        struct Writer {
+            tx: mpsc::UnboundedSender<Vec<u8>>,
+            _session: Arc<Lifetime>,
+        }
+        impl Write for Writer {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.tx
+                    .send(buf.to_vec())
+                    .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the tunnel is closed"))?;
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let Tunnel {
+            writer,
+            reader,
+            pending,
+            _session,
+        } = self;
+        // The session must outlive both halves: each holds a clone, and the
+        // last drop is what closes it.
+        let session = _session;
+        (
+            Box::new(Reader {
+                rx: reader,
+                pending,
+                _session: session.clone(),
+            }),
+            Box::new(Writer {
+                tx: writer,
+                _session: session,
+            }),
+        )
+    }
 }
 
 impl Read for Tunnel {

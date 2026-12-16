@@ -22,11 +22,22 @@ android {
         ndk {
             // The Rust libraries are built per ABI by cargo-ndk and copied
             // into jniLibs before Gradle runs.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
+
+    // One APK per ABI for size, plus one carrying all three for anyone who
+    // does not know which phone they have.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
 
     signingConfigs {
         create("release") {
