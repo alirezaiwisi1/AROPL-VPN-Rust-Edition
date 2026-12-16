@@ -13,6 +13,9 @@ pub const FAKE_NETMASK: Ipv4Addr = Ipv4Addr::new(255, 254, 0, 0);
 /// The phone's VPN interface's own addresses: its DNS server is one of them.
 pub const VPN_ADDRESS: Ipv4Addr = Ipv4Addr::new(172, 19, 0, 1);
 pub const VPN_PREFIX_LEN: u8 = 30;
+/// The DNS server apps are given: the tunnel library's `mapdns` answers here.
+/// Not VPN_ADDRESS, which the kernel delivers locally instead of to the TUN.
+pub const VPN_DNS: Ipv4Addr = Ipv4Addr::new(172, 19, 0, 2);
 
 /// The addresses Iran's filtering DNS gives for blocked names.
 const FILTER_NETS: [&str; 2] = ["10.10.34.0/24", "2001:4188:2:600:10:10:34:0/120"];
@@ -134,7 +137,7 @@ pub struct InterfaceConfig {
     /// The interface's own IPv4 address and prefix length.
     pub address: Ipv4Addr,
     pub prefix_len: u8,
-    /// The DNS server handed to apps (the interface itself).
+    /// The DNS server handed to apps (the tunnel library's mapdns).
     pub dns: Ipv4Addr,
     pub mtu: u32,
     /// The routes to capture: 0.0.0.0/0 and/or ::/0.
@@ -154,7 +157,7 @@ pub fn interface_config(mtu: u32, mode: IpMode, excluded_packages: &[String]) ->
     InterfaceConfig {
         address: VPN_ADDRESS,
         prefix_len: VPN_PREFIX_LEN,
-        dns: VPN_ADDRESS,
+        dns: VPN_DNS,
         mtu,
         route_v4: mode.carries_v4(),
         route_v6: mode.carries_v6(),

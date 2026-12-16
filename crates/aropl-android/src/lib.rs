@@ -81,11 +81,16 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
     if mtu > 0 {
         cfg.tun.mtu = mtu as u32;
     }
-    let excluded: Vec<String> = from_j(env, excluded)
+    let mut excluded: Vec<String> = from_j(env, excluded)
         .split(',')
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().to_string())
         .collect();
+    // Kotlin asks nativeDirectApps before the bridge exists, so the list it
+    // passes is empty on a first start: the settings' own list is the default.
+    if excluded.is_empty() {
+        excluded = cfg.tun.programs.iter().map(|p| p.name.clone()).collect();
+    }
     let mode = IpMode::parse(&cfg.proxy.ip_version).unwrap_or(IpMode::Auto);
     let interface = interface_config(cfg.tun.mtu, mode, &excluded);
     let json = serde_json::json!({
@@ -209,13 +214,14 @@ fn hev_config(cfg: &Config, port: u16, password: &str, tunnel_index: u32) -> Str
         "tunnel:\n  mtu: {}\n\
          socks5:\n  address: '127.0.0.1'\n  port: {}\n  udp: udp\n  pipeline: true\n  \
          username: 'tun'\n  password: '{}'\n\
-         mapdns:\n  address: 172.19.0.2\n  port: 53\n  network: {}\n  netmask: {}\n  \
+         mapdns:\n  address: {}\n  port: 53\n  network: {}\n  netmask: {}\n  \
          cache-size: {}\n\
          misc:\n  connect-timeout: {}\n  tcp-read-write-timeout: {}\n  \
          udp-read-write-timeout: {}\n  max-session-count: {}\n",
         cfg.tun.mtu.max(1280),
         port,
         password,
+        tun::VPN_DNS,
         network,
         netmask,
         CACHE_SIZE,
