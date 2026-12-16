@@ -3,6 +3,7 @@
 //! what the app does, with no platform code so it can be tested anywhere.
 
 pub mod accounts;
+pub mod accounts_manager;
 pub mod config;
 pub mod duration;
 pub mod evasion;
