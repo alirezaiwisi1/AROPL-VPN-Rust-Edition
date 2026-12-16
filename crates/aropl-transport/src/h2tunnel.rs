@@ -397,7 +397,11 @@ mod tests {
                 tcp.set_nodelay(true).ok();
                 let mut conn = h2::server::handshake(tcp).await.unwrap();
                 while let Some(request) = conn.accept().await {
-                    let (request, mut respond) = request.unwrap();
+                    // A client that hung up mid-stream is the normal end of a
+                    // test, not a failure of the proxy.
+                    let Ok((request, mut respond)) = request else {
+                        break;
+                    };
                     let log = log.clone();
                     runtime::spawn(async move {
                         let authorization = request
@@ -528,10 +532,10 @@ mod tests {
         assert!(seen.iter().any(|line| line.contains("two.example:443")));
     }
 
-    /// A dropped session reports itself closed, so a caller that holds one
-    /// does not try to open a tunnel on a dead connection.
+    /// Dropping the last owner closes the connection, so the proxy is not
+    /// left holding a session nobody will use.
     #[test]
-    fn a_closed_session_says_so() {
+    fn dropping_the_last_owner_closes_the_connection() {
         let (addr, _seen, server) = echo_proxy("Bearer pass-1");
         let session = session_over(&addr, "pass-1");
         assert!(session.alive());
@@ -541,6 +545,8 @@ mod tests {
         assert!(tunnel.is_ok());
         drop(tunnel);
         drop(session);
+        // The proxy's accept loop ends, which it only does once the socket is
+        // closed: the join would hang otherwise.
         server.join().unwrap();
     }
 

@@ -8,6 +8,7 @@
 //! request signing, and Guardian's token endpoints.
 
 mod error;
+pub mod engine;
 mod hawk;
 pub mod fxa;
 pub mod guardian;

@@ -205,7 +205,8 @@ mod tests {
         let head = head.recv().unwrap();
         assert!(head.starts_with("CONNECT example.com:443 HTTP/1.1\r\n"), "{head}");
         assert!(head.contains("\r\nHost: example.com:443\r\n"), "{head}");
-        assert!(head.contains("\r\nProxy-Authorization: Bearer pass-1\r\n"), "{head}");
+        assert!(head.contains("\r\nProxy-Authorization: Bearer pass-1"), "{head}");
+        assert!(head.contains("\r\nUser-Agent: Mozilla/5.0"), "{head}");
         assert!(head.contains("Firefox/"), "{head}");
         drop(_tunnel);
         drop(session);
