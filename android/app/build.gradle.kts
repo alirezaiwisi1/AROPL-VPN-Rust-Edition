@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -30,7 +32,7 @@ android {
         create("release") {
             val props = rootProject.file("keystore.properties")
             if (props.exists()) {
-                val p = java.util.Properties()
+                val p = Properties()
                 props.inputStream().use { p.load(it) }
                 storeFile = rootProject.file(p.getProperty("storeFile"))
                 storeType = p.getProperty("storeType", "PKCS12")
