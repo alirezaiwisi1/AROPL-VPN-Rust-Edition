@@ -10,7 +10,8 @@ use aropl_core::config::{self, Config};
 use aropl_core::tun::{self, interface_config, IpMode};
 use aropl_transport::engine::Engine;
 use aropl_transport::socks5::{OpenFn, Serve, Socks5};
-use std::ffi::{c_char, CStr, CString};
+use jni_sys::{jclass, jstring, JNIEnv};
+use std::ffi::{CStr, CString};
 use std::os::raw::c_int;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,48 +36,42 @@ fn with<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
     guard.as_mut().map(f)
 }
 
-fn to_c(s: String) -> *mut c_char {
-    match CString::new(s) {
-        Ok(c) => c.into_raw(),
-        Err(_) => CString::new("").expect("empty").into_raw(),
-    }
+/// A Java string from Rust. The JVM owns the result, so nothing is freed here.
+unsafe fn to_j(env: *mut JNIEnv, s: String) -> jstring {
+    let c = CString::new(s).unwrap_or_default();
+    ((**env).v1_1.NewStringUTF)(env, c.as_ptr())
 }
 
-unsafe fn from_c(s: *const c_char) -> String {
+/// A Rust string from a Java one; null is empty.
+unsafe fn from_j(env: *mut JNIEnv, s: jstring) -> String {
     if s.is_null() {
         return String::new();
     }
-    CStr::from_ptr(s).to_string_lossy().into_owned()
-}
-
-/// Free a string this bridge returned.
-#[no_mangle]
-pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeFreeString(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-    text: *mut c_char,
-) {
-    if !text.is_null() {
-        drop(CString::from_raw(text));
+    let chars = ((**env).v1_1.GetStringUTFChars)(env, s, std::ptr::null_mut());
+    if chars.is_null() {
+        return String::new();
     }
+    let text = CStr::from_ptr(chars).to_string_lossy().into_owned();
+    ((**env).v1_1.ReleaseStringUTFChars)(env, s, chars);
+    text
 }
 
 /// Load the settings from `dataDir` and return the interface configuration
 /// as JSON, for the VpnService to apply. Called once, before start().
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-    data_dir: *const c_char,
+    env: *mut JNIEnv,
+    _class: jclass,
+    data_dir: jstring,
     mtu: c_int,
-    excluded: *const c_char,
-) -> *mut c_char {
-    let dir = PathBuf::from(from_c(data_dir));
+    excluded: jstring,
+) -> jstring {
+    let dir = PathBuf::from(from_j(env, data_dir));
     let path = dir.join(config::FILE_NAME);
     let loaded = match config::load(&path) {
         Ok(l) => l,
         Err(e) => {
-            return to_c(format!(
+            return to_j(env, format!(
                 "{{\"error\":{}}}",
                 serde_json::to_string(&format!("{}: {e}", path.display())).unwrap_or_default()
             ))
@@ -86,7 +81,7 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
     if mtu > 0 {
         cfg.tun.mtu = mtu as u32;
     }
-    let excluded: Vec<String> = from_c(excluded)
+    let excluded: Vec<String> = from_j(env, excluded)
         .split(',')
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().to_string())
@@ -117,7 +112,7 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
             socks: None,
         });
     }
-    to_c(json.to_string())
+    to_j(env, json.to_string())
 }
 
 /// Start the engine and the SOCKS5 listener, and write the tunnel library's
@@ -129,9 +124,9 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeInit(
 /// borrows is up — so Kotlin calls this after `establish()`.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeOpenTunnel(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) -> *mut c_char {
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
     let result = with(|b| -> Result<String, String> {
         // A second call while one runs is the tunnel restarting: the old
         // listener must go first, or its port stays taken and its connections
@@ -165,7 +160,7 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeOpenTunnel(
         Ok(path.display().to_string())
     });
     match result {
-        Some(Ok(path)) => to_c(path),
+        Some(Ok(path)) => to_j(env, path),
         Some(Err(e)) => {
             let text = e.clone();
             with(|b| {
@@ -176,9 +171,9 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeOpenTunnel(
                     &aropl_core::control::State::Failed(text),
                 );
             });
-            to_c(format!("error: {e}"))
+            to_j(env, format!("error: {e}"))
         }
-        None => to_c("error: the bridge is not initialised".to_string()),
+        None => to_j(env, "error: the bridge is not initialised".to_string()),
     }
 }
 
@@ -186,8 +181,8 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeOpenTunnel(
 /// flight must not outlive the session it reads from.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeCloseTunnel(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
 ) {
     with(|b| {
         b.socks = None;
@@ -249,8 +244,8 @@ fn random_password() -> String {
 /// thread), so this only records the intent and clears the last error.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeStart(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
 ) -> c_int {
     with(|b| {
         b.running = true;
@@ -262,8 +257,8 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeStart(
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeStop(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
 ) {
     with(|b| {
         b.running = false;
@@ -272,8 +267,8 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeStop(
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeIsOn(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
 ) -> c_int {
     with(|b| if b.running { 1 } else { 0 }).unwrap_or(0)
 }
@@ -281,17 +276,17 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeIsOn(
 /// The last failure, as text; empty when there was none.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeLastError(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) -> *mut c_char {
-    to_c(with(|b| b.last_error.clone()).unwrap_or_default())
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    to_j(env, with(|b| b.last_error.clone()).unwrap_or_default())
 }
 
 /// The interface MTU the settings ask for (0 means the platform's own).
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeTunMtu(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
 ) -> c_int {
     with(|b| b.cfg.tun.mtu as c_int).unwrap_or(0)
 }
@@ -299,10 +294,10 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeTunMtu(
 /// The apps left out of the VPN, comma separated.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeDirectApps(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) -> *mut c_char {
-    to_c(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    to_j(env, 
         with(|b| {
             b.cfg
                 .tun
@@ -319,10 +314,10 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeDirectApps(
 /// The settings file this build loaded, for the app's "data folder" row.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeDataDir(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) -> *mut c_char {
-    to_c(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    to_j(env, 
         with(|b| b.dir.display().to_string()).unwrap_or_else(|| config::default_data_dir().display().to_string()),
     )
 }
@@ -330,8 +325,8 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeDataDir(
 /// A network change: the connection is reopened on the new network.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeNetworkChanged(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
+    _env: *mut JNIEnv,
+    _class: jclass,
     connected: c_int,
 ) {
     with(|b| {
@@ -343,21 +338,21 @@ pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeNetworkChange
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeVersion(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) -> *mut c_char {
-    to_c(format!("{} (Rust)", aropl_core::VERSION))
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    to_j(env, format!("{} (Rust)", aropl_core::VERSION))
 }
 
 /// Whether an address stands for a name (the fake range): the VpnService
 /// uses this to tell a name's stand-in from a real address.
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_aropl_vpn_core_Bridge_nativeIsFakeAddress(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-    address: *const c_char,
+    env: *mut JNIEnv,
+    _class: jclass,
+    address: jstring,
 ) -> c_int {
-    let text = from_c(address);
+    let text = from_j(env, address);
     match text.parse::<std::net::IpAddr>() {
         Ok(addr) if tun::is_fake(addr) => 1,
         _ => 0,
@@ -369,19 +364,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strings_round_trip() {
-        let c = to_c("hello".to_string());
-        let back = unsafe { from_c(c) };
-        assert_eq!(back, "hello");
-        unsafe { drop(CString::from_raw(c)) };
-    }
-
-    #[test]
-    fn null_is_empty() {
-        assert_eq!(unsafe { from_c(std::ptr::null()) }, "");
-    }
-
-    #[test]
     fn bridge_state_is_recorded() {
         {
             let mut guard = BRIDGE.lock().unwrap();
@@ -390,6 +372,8 @@ mod tests {
                 cfg: Config::default(),
                 last_error: String::new(),
                 running: false,
+                engine: None,
+                socks: None,
             });
         }
         assert!(with(|b| b.running).unwrap_or(true) == false);

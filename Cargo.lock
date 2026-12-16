@@ -198,6 +198,7 @@ version = "0.1.0"
 dependencies = [
  "aropl-core",
  "aropl-transport",
+ "jni-sys 0.4.1",
  "ring",
  "serde_json",
 ]

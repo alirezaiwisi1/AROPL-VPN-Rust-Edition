@@ -2,7 +2,7 @@ package com.aropl.vpn.core
 
 /**
  * The JNI surface: every decision comes from Rust, this class only carries
- * the answers across. Strings returned are freed with [freeString].
+ * the answers across.
  */
 object Bridge {
     init {
@@ -22,5 +22,4 @@ object Bridge {
     external fun nativeVersion(): String
     external fun nativeNetworkChanged(connected: Int)
     external fun nativeIsFakeAddress(address: String): Int
-    external fun nativeFreeString(text: String)
 }
