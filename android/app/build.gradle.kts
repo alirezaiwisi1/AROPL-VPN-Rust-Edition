@@ -26,13 +26,32 @@ android {
 
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 
+    signingConfigs {
+        create("release") {
+            val props = rootProject.file("keystore.properties")
+            if (props.exists()) {
+                val p = java.util.Properties()
+                props.inputStream().use { p.load(it) }
+                storeFile = rootProject.file(p.getProperty("storeFile"))
+                storeType = p.getProperty("storeType", "PKCS12")
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Not split by ABI: one APK per ABI is produced by the build
-            // script instead, which is smaller than a universal APK.
+            // Signed with the project's shared key (android/keystore.properties)
+            // so an update installs over the build before it. Without the key
+            // the APK is left unsigned rather than the build failing.
+            if (rootProject.file("keystore.properties").exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

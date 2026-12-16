@@ -21,6 +21,8 @@ jobs:
             libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Test the core
         run: cargo test -p aropl-core --all-targets
+      - name: Test the transport
+        run: cargo test -p aropl-transport
       - name: Check the interface
         run: cargo check -p aropl-ui --all-targets
       - name: Check the JNI bridge
@@ -82,8 +84,66 @@ jobs:
       - name: Assemble the APK
         working-directory: android
         run: gradle --no-daemon assembleRelease
+      - name: Verify the APK is signed
+        run: |
+          set -euo pipefail
+          apk=$(ls android/app/build/outputs/apk/release/*.apk)
+          echo "apk: $apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: aropl-vpn-rust-edition-apk
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+  release:
+    name: Publish the APK
+    runs-on: ubuntu-latest
+    needs: apk
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: aropl-vpn-rust-edition-apk
+          path: apk
+      - name: Name the file and compute its hash
+        id: apk
+        run: |
+          set -euo pipefail
+          src=$(ls apk/*.apk)
+          out="AROPL-VPN-Rust-Edition-${GITHUB_SHA::7}.apk"
+          cp "$src" "$out"
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$out" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c%s "$out")" >> "$GITHUB_OUTPUT"
+      - name: Publish a release for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="apk-${GITHUB_SHA::7}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $tag already exists"
+            exit 0
+          fi
+          cat > notes.md <<EOF
+          Android build of commit ${GITHUB_SHA}.
+
+          - \`${{ steps.apk.outputs.file }}\` (${{ steps.apk.outputs.size }} bytes)
+          - SHA-256: \`${{ steps.apk.outputs.sha256 }}\`
+
+          arm64-v8a and x86_64, minSdk 26, targetSdk 34. Signed with the project's
+          shared key, so it installs over earlier builds from this repository.
+
+          The tunnelling transport is not finished: the app uses the Android
+          VpnService interface the Rust core configures, but the HTTP/2,
+          HTTP/3 and WARP tunnels are still being ported. See
+          \`docs/FEATURE-MATRIX.md\` for what does and does not work.
+          EOF
+          gh release create "$tag" "${{ steps.apk.outputs.file }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "AROPL VPN Rust Edition ${tag}" \
+            --notes-file notes.md \
+            --latest
