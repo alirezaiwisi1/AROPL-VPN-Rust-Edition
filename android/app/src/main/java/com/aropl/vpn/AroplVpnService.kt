@@ -32,7 +32,9 @@ class AroplVpnService : VpnService() {
             }
             ACTION_STOP -> stopTunnel()
         }
-        return START_STICKY
+        // Not sticky: a restart arrives without the config and the core's
+        // state died with the process, so it would hold an empty service.
+        return START_NOT_STICKY
     }
 
     /** Apply [configJson] (from Bridge.nativeInit) and establish the interface. */
@@ -50,6 +52,10 @@ class AroplVpnService : VpnService() {
             .addAddress(config.getString("address"), config.getInt("prefixLen"))
             .addDnsServer(config.getString("dns"))
             .setBlocking(true)
+
+        // The core's own connections to the proxy must not enter the VPN,
+        // or every tunnel would loop back into itself.
+        builder.addDisallowedApplication(packageName)
 
         if (config.getBoolean("routeV4")) builder.addRoute("0.0.0.0", 0)
         if (config.getBoolean("routeV6")) builder.addRoute("::", 0)
@@ -85,14 +91,20 @@ class AroplVpnService : VpnService() {
             stopSelf()
             return
         }
-        try {
-            Tun2Socks.start(configPath, established)
-            tun = established
-            report("on")
+        // Tun2Socks closes the interface itself when it does not start.
+        val failure = try {
+            if (Tun2Socks.start(configPath, established)) null else "unknown"
         } catch (e: Throwable) {
-            report("error: the tunnel library did not start: " + (e.message ?: "unknown"))
-            stopSelf()
+            e.message ?: "unknown"
         }
+        if (failure != null) {
+            Bridge.nativeCloseTunnel()
+            report("error: the tunnel library did not start: $failure")
+            stopSelf()
+            return
+        }
+        tun = established
+        report("on")
     }
 
     private fun stopTunnel() {
